@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   Bookmark,
   Calendar,
   ChevronDown,
   Filter,
   Hash,
+  Search,
   SlidersHorizontal,
   Type,
   X,
@@ -60,6 +62,7 @@ export function FilterBar({
 }) {
   const [openChip, setOpenChip] = useState(null) // colName | null
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false)
+  const [mobileSortOpen, setMobileSortOpen] = useState(false)
   const [savingPreset, setSavingPreset] = useState(false)
   const [presetName, setPresetName] = useState("")
   const barRef = useRef(null)
@@ -67,9 +70,20 @@ export function FilterBar({
   const quickDefs = useMemo(() => getQuickFilterDefs(template), [template])
 
   useEffect(() => {
+    if (!mobileSheetOpen && !mobileSortOpen) return
+    window.dispatchEvent(new Event("bdm:close-selects"))
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
+  }, [mobileSheetOpen, mobileSortOpen])
+
+  useEffect(() => {
     if (!openChip) return
     const handleOut = (e) => {
-      if (barRef.current && !barRef.current.contains(e.target)) {
+      const inSelectPopover = e.target instanceof Element && e.target.closest(".mobile-select-popover")
+      if (barRef.current && !barRef.current.contains(e.target) && !inSelectPopover) {
         setOpenChip(null)
       }
     }
@@ -527,6 +541,21 @@ export function FilterBar({
 
       {/* Mobile Filter Trigger */}
       <div className="mobile-filter-trigger-row">
+        <label className="mobile-search-wrap">
+          <Search size={16} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search rows"
+            placeholder="Search…"
+            value={search}
+            onChange={(e) => onSearchChange(e.target.value)}
+          />
+          {search && (
+            <button type="button" aria-label="Clear search" onClick={() => onSearchChange("")}>
+              <X size={15} />
+            </button>
+          )}
+        </label>
         <button
           type="button"
           className="glass-btn mobile-filter-btn"
@@ -534,6 +563,14 @@ export function FilterBar({
         >
           <SlidersHorizontal size={15} aria-hidden="true" />
           Filters {activeFilterCount > 0 ? `(${activeFilterCount})` : ""}
+        </button>
+        <button
+          type="button"
+          className="glass-btn mobile-sort-btn"
+          onClick={() => setMobileSortOpen(true)}
+        >
+          <ArrowUpDown size={15} aria-hidden="true" />
+          Sort
         </button>
         <span className="result-count-pill">
           Showing <strong>{filteredCount}</strong> of <strong>{allRows.length}</strong>
@@ -613,7 +650,12 @@ export function FilterBar({
           <div className="bottom-sheet" role="dialog" aria-modal="true" aria-label="Filters">
             <div className="bottom-sheet-head">
               <strong>Filters &amp; Sort</strong>
-              <button type="button" className="icon-button" onClick={() => setMobileSheetOpen(false)}>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setMobileSheetOpen(false)}
+                aria-label="Close filters"
+              >
                 <X size={18} />
               </button>
             </div>
@@ -624,6 +666,48 @@ export function FilterBar({
               </button>
               <button type="button" className="grad-btn" onClick={() => setMobileSheetOpen(false)}>
                 Show {filteredCount} results
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mobileSortOpen && (
+        <div
+          className="bottom-sheet-backdrop"
+          role="presentation"
+          onClick={(e) => e.target === e.currentTarget && setMobileSortOpen(false)}
+        >
+          <div className="bottom-sheet" role="dialog" aria-modal="true" aria-label="Sort rows">
+            <div className="bottom-sheet-head">
+              <strong>Sort</strong>
+              <button type="button" className="icon-button" onClick={() => setMobileSortOpen(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="bottom-sheet-body">
+              <div className="mobile-sort-row">
+                <CustomSelect
+                  compact
+                  placeholder="Sort by…"
+                  value={sort.column}
+                  options={[{ value: "", label: "Default order" }, ...columns.map((c) => ({ value: c.name, label: c.name }))]}
+                  onChange={(column) => onSortChange({ column, dir: sort.dir })}
+                  ariaLabel="Sort by column"
+                />
+                <button
+                  type="button"
+                  className="sort-dir-btn"
+                  onClick={() => onSortChange({ ...sort, dir: sort.dir === "asc" ? "desc" : "asc" })}
+                  aria-label={`Sort ${sort.dir === "asc" ? "descending" : "ascending"}`}
+                >
+                  {sort.dir === "asc" ? <ArrowUp size={16} /> : <ArrowDown size={16} />}
+                </button>
+              </div>
+            </div>
+            <div className="bottom-sheet-foot">
+              <button type="button" className="grad-btn" onClick={() => setMobileSortOpen(false)}>
+                Done
               </button>
             </div>
           </div>

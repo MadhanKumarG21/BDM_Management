@@ -83,6 +83,8 @@ export default function App() {
 
   // Drawers, Modals, Menus, Toasts, Confetti
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false)
+  const [tabletNavExpanded, setTabletNavExpanded] = useState(false)
   const [openMenu, setOpenMenu] = useState(null)
   const [exportOpen, setExportOpen] = useState(false)
   const [showCreateDomain, setShowCreateDomain] = useState(false)
@@ -99,6 +101,25 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme)
   }, [theme])
+
+  useEffect(() => {
+    const overlayOpen =
+      mobileNavOpen ||
+      mobileMoreOpen ||
+      showCreateDomain ||
+      Boolean(createTableTemplate) ||
+      showSettings ||
+      Boolean(entryDrawer) ||
+      Boolean(confirmState)
+    if (!overlayOpen) return
+
+    window.dispatchEvent(new Event("bdm:close-selects"))
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
+  }, [mobileNavOpen, mobileMoreOpen, showCreateDomain, createTableTemplate, showSettings, entryDrawer, confirmState])
 
   const notify = useCallback((message, type = "success") => {
     setToast({ message, type })
@@ -220,6 +241,8 @@ export default function App() {
     setSelectedTable(tableName)
     resetViewControls()
     setMobileNavOpen(false)
+    setMobileMoreOpen(false)
+    setTabletNavExpanded(false)
   }
 
   // Domain CRUD
@@ -554,7 +577,11 @@ export default function App() {
           footerAction={{
             label: "New Domain",
             icon: <Plus size={14} />,
-            onClick: () => setShowCreateDomain(true),
+            onClick: () => {
+              setMobileNavOpen(false)
+              setMobileMoreOpen(false)
+              setShowCreateDomain(true)
+            },
           }}
           ariaLabel="Select domain"
         />
@@ -657,7 +684,7 @@ export default function App() {
 
       <div className="app-shell">
         {/* Desktop Glass Sidebar */}
-        <aside className="glass-sidebar">{sidebarContent}</aside>
+        <aside className={`glass-sidebar ${tabletNavExpanded ? "tablet-expanded" : ""}`}>{sidebarContent}</aside>
 
         {/* Mobile Slide-in Drawer */}
         {mobileNavOpen && (
@@ -667,21 +694,78 @@ export default function App() {
             onClick={(e) => e.target === e.currentTarget && setMobileNavOpen(false)}
           >
             <aside className="glass-sidebar mobile-drawer" aria-label="Workspace navigation">
+              <div className="mobile-drawer-close-row">
+                <button
+                  type="button"
+                  className="glass-btn icon-only"
+                  onClick={() => setMobileNavOpen(false)}
+                  aria-label="Close menu"
+                >
+                  <X size={18} />
+                </button>
+              </div>
               {sidebarContent}
             </aside>
           </div>
         )}
 
         {/* Main Workspace */}
-        <main className="main-workspace">
+        <main className={`main-workspace ${tabletNavExpanded ? "tablet-nav-expanded" : ""}`}>
           {/* Top Header Bar */}
           <header className="glass-header">
+            <div className="mobile-topbar-controls">
+              <button
+                type="button"
+                className="mobile-menu-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false)
+                  setMobileNavOpen(true)
+                }}
+                aria-label="Open menu"
+                aria-expanded={mobileNavOpen}
+              >
+                <Menu size={20} />
+              </button>
+              <span className="mobile-topbar-brand" aria-label="BDM Tracker">
+                <LayoutGrid size={18} aria-hidden="true" />
+              </span>
+              <div className="mobile-domain-select">
+                <CustomSelect
+                  value={selectedDomain}
+                  options={domains.map((d) => ({ value: d.name, label: d.name }))}
+                  placeholder="Select domain…"
+                  searchable
+                  searchPlaceholder="Find domain…"
+                  onChange={selectDomain}
+                  footerAction={{
+                    label: "New Domain",
+                    icon: <Plus size={14} />,
+                    onClick: () => {
+                      setMobileNavOpen(false)
+                      setMobileMoreOpen(false)
+                      setShowCreateDomain(true)
+                    },
+                  }}
+                  ariaLabel="Select domain"
+                />
+              </div>
+              <button
+                type="button"
+                className="glass-btn icon-only mobile-theme-toggle"
+                onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+                aria-label="Toggle color theme"
+                title="Toggle Light / Dark mode"
+              >
+                {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
+              </button>
+            </div>
             <div className="header-left">
               <button
                 type="button"
                 className="mobile-menu-btn"
-                onClick={() => setMobileNavOpen(true)}
-                aria-label="Open menu"
+                onClick={() => setTabletNavExpanded((expanded) => !expanded)}
+                aria-label={tabletNavExpanded ? "Collapse sidebar" : "Expand sidebar"}
+                aria-expanded={tabletNavExpanded}
               >
                 <Menu size={20} />
               </button>
@@ -795,12 +879,7 @@ export default function App() {
           {/* Mobile Table Switcher */}
           {selectedDomain && activeTables.length > 0 && (
             <div className="mobile-table-switcher">
-              <CustomSelect
-                value={selectedTable}
-                options={activeTables.map((t) => ({ value: t.table, label: t.table }))}
-                onChange={selectTable}
-                ariaLabel="Switch table"
-              />
+              <h1>{activeTableMeta?.table || selectedTable}</h1>
             </div>
           )}
 
@@ -985,7 +1064,7 @@ export default function App() {
       {/* Mobile Bottom Nav + Floating Action Button */}
       {activeTables.length > 0 && (
         <nav className="mobile-bottom-nav" aria-label="Quick table navigation">
-          {activeTables.slice(0, 4).map((tbl, idx) => {
+          {(activeTables.length > 4 ? activeTables.slice(0, 3) : activeTables.slice(0, 4)).map((tbl, idx) => {
             const Icon = TEMPLATE_ICONS[tbl.template] || Table2
             const tblAccent = getTableAccent(tbl.template, idx)
             const active = tbl.table === selectedTable
@@ -1001,7 +1080,51 @@ export default function App() {
               </button>
             )
           })}
+          {activeTables.length > 4 && (
+            <button
+              type="button"
+              className={`mbn-item ${activeTables.slice(3).some((tbl) => tbl.table === selectedTable) ? "active" : ""}`}
+              onClick={() => {
+                setMobileNavOpen(false)
+                setMobileMoreOpen(true)
+              }}
+              aria-expanded={mobileMoreOpen}
+            >
+              <MoreHorizontal size={18} aria-hidden="true" />
+              <span>More</span>
+            </button>
+          )}
         </nav>
+      )}
+
+      {mobileMoreOpen && activeTables.length > 4 && (
+        <div
+          className="mobile-more-backdrop"
+          role="presentation"
+          onClick={(e) => e.target === e.currentTarget && setMobileMoreOpen(false)}
+        >
+          <section className="mobile-more-sheet" role="dialog" aria-modal="true" aria-label="More tables">
+            <h2>More tables</h2>
+            <div className="mobile-more-list">
+              {activeTables.slice(3).map((tbl, idx) => {
+                const Icon = TEMPLATE_ICONS[tbl.template] || Table2
+                const tblAccent = getTableAccent(tbl.template, idx + 3)
+                const active = tbl.table === selectedTable
+                return (
+                  <button
+                    key={tbl.table}
+                    type="button"
+                    className={`mbn-item accent-${tblAccent} ${active ? "active" : ""}`}
+                    onClick={() => selectTable(tbl.table)}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                    <span>{tbl.table}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+        </div>
       )}
 
       {activeTableMeta && (

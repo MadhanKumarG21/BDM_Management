@@ -19,6 +19,7 @@ import {
   Bar,
   BarChart,
   Cell,
+  Legend,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -115,7 +116,7 @@ function MiniBars({ values = [], color = "var(--brand-primary)" }) {
 
 export function SummarySection({ template, columns, rows, isFiltered }) {
   const [insightsOpen, setInsightsOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth > 860 : true,
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
   )
 
   // Compute 4 stat cards per template
@@ -423,10 +424,16 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
 
           {insightsOpen && (
             <div className="insights-chart-wrap">
-              <ResponsiveContainer width="100%" height={190}>
+              <ResponsiveContainer width="100%" height={200}>
                 {template === "payments" ? (
                   <BarChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                    <XAxis dataKey="name" tick={{ fontSize: 12 }} stroke="var(--ink-soft)" />
+                    <XAxis
+                      dataKey="name"
+                      interval="preserveStartEnd"
+                      tick={{ fontSize: 10 }}
+                      tickFormatter={(value) => (/^\d{4}-\d{2}$/.test(String(value)) ? String(value).slice(5) : String(value).slice(0, 8))}
+                      stroke="var(--ink-soft)"
+                    />
                     <YAxis tick={{ fontSize: 11 }} stroke="var(--ink-soft)" />
                     <Tooltip
                       contentStyle={{
@@ -436,6 +443,7 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
                         fontSize: 12,
                       }}
                     />
+                    <Legend verticalAlign="bottom" height={24} />
                     <Bar dataKey="Received" fill="var(--brand-secondary)" radius={[6, 6, 0, 0]} />
                     <Bar dataKey="Pending" fill="var(--brand-primary)" radius={[6, 6, 0, 0]} />
                   </BarChart>
@@ -463,6 +471,7 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
                         fontSize: 12,
                       }}
                     />
+                    <Legend verticalAlign="bottom" height={24} />
                   </PieChart>
                 ) : (
                   <BarChart data={chartData} layout="vertical" margin={{ top: 4, right: 20, left: 20, bottom: 0 }}>
@@ -476,6 +485,7 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
                         fontSize: 12,
                       }}
                     />
+                    <Legend verticalAlign="bottom" height={24} />
                     <Bar dataKey="count" radius={[0, 6, 6, 0]}>
                       {chartData.map((entry, idx) => (
                         <Cell key={idx} fill={entry.fill} />

@@ -91,6 +91,9 @@ export function DataTable({
   }, [rows, safePage, pageSize])
 
   const allPageSelected = pagedRows.length > 0 && pagedRows.every((r) => selectedIds.includes(String(r.ID)))
+  const statusColumnName =
+    template === "projects" ? "Status" : template === "leads" ? "Stage" : null
+  const hasVisibleStatus = statusColumnName && visibleColumns.some((col) => col.name === statusColumnName)
 
   const bulkDropdownCol = useMemo(() => {
     if (template === "projects") return columns.find((c) => c.name === "Status" && c.type === "dropdown")
@@ -214,7 +217,7 @@ export function DataTable({
               return (
                 <tr
                   key={id}
-                  className={`row-tone-${borderTone} ${isPaid ? "paid-row" : ""} ${checked ? "selected-row" : ""}`}
+                  className={`row-tone-${borderTone} ${isPaid ? "paid-row" : ""} ${checked ? "selected-row" : ""} ${hasVisibleStatus ? "has-status" : ""}`}
                 >
                   <td className="td-check" data-label="Select">
                     <input
@@ -225,7 +228,11 @@ export function DataTable({
                     />
                   </td>
                   {visibleColumns.map((col, colIdx) => (
-                    <td key={col.name} data-label={col.name}>
+                    <td
+                      key={col.name}
+                      className={`td-data ${colIdx === 0 ? "td-primary" : ""} ${col.name === statusColumnName ? "td-status" : ""}`}
+                      data-label={col.name}
+                    >
                       {renderCell({
                         col,
                         colIdx,
@@ -239,6 +246,14 @@ export function DataTable({
                     </td>
                   ))}
                   <td className="td-actions" data-label="Actions">
+                    <label className="mobile-row-select" aria-label={`Select row ${id}`}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select row ${id}`}
+                        checked={checked}
+                        onChange={() => onToggleSelect(id)}
+                      />
+                    </label>
                     <div className="row-actions">
                       <button
                         type="button"
@@ -287,7 +302,7 @@ export function DataTable({
             disabled={safePage <= 1}
             onClick={() => onPageChange(safePage - 1)}
           >
-            Prev
+            Previous
           </button>
           {Array.from({ length: totalPages }, (_, i) => i + 1)
             .filter((p) => p === 1 || p === totalPages || Math.abs(p - safePage) <= 1)
@@ -306,6 +321,9 @@ export function DataTable({
                 </span>
               )
             })}
+          <span className="mobile-page-summary">
+            Page <strong>{safePage}</strong> of <strong>{totalPages}</strong>
+          </span>
           <button
             type="button"
             className="page-btn"

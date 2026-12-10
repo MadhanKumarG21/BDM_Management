@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { Check, ChevronDown, Search } from "lucide-react"
 import { getOptionTone } from "../lib/tones"
 
@@ -21,7 +22,9 @@ export function CustomSelect({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [activeIndex, setActiveIndex] = useState(0)
+  const [mobileViewport, setMobileViewport] = useState(false)
   const rootRef = useRef(null)
+  const popoverRef = useRef(null)
   const searchRef = useRef(null)
 
   const normalized = useMemo(
@@ -45,9 +48,32 @@ export function CustomSelect({
   const selectedOption = normalized.find((o) => String(o.value) === String(value))
 
   useEffect(() => {
+    const media = window.matchMedia("(max-width: 767.98px)")
+    const updateViewport = () => setMobileViewport(media.matches)
+    updateViewport()
+    if (media.addEventListener) media.addEventListener("change", updateViewport)
+    else media.addListener(updateViewport)
+    return () => {
+      if (media.removeEventListener) media.removeEventListener("change", updateViewport)
+      else media.removeListener(updateViewport)
+    }
+  }, [])
+
+  useEffect(() => {
+    const closeSelect = () => {
+      setOpen(false)
+      setQuery("")
+    }
+    window.addEventListener("bdm:close-selects", closeSelect)
+    return () => window.removeEventListener("bdm:close-selects", closeSelect)
+  }, [])
+
+  useEffect(() => {
     if (!open) return
     const handleOutside = (e) => {
-      if (rootRef.current && !rootRef.current.contains(e.target)) {
+      const insideRoot = rootRef.current?.contains(e.target)
+      const insidePopover = popoverRef.current?.contains(e.target)
+      if (!insideRoot && !insidePopover) {
         setOpen(false)
         setQuery("")
       }
@@ -100,6 +126,92 @@ export function CustomSelect({
   }
 
   const displayLabel = selectedOption?.label || value || placeholder
+  const overlayTarget = mobileViewport
+    ? document.querySelector(".bottom-sheet-backdrop .bottom-sheet") ||
+      document.querySelector(".modal-backdrop [role='dialog']") ||
+      document.querySelector(".drawer-backdrop [role='dialog']") ||
+      document.querySelector(".drawer-backdrop")
+    : null
+  const popover = open && (
+    <div ref={popoverRef} className={`cselect-popover ${mobileViewport ? "mobile-select-popover" : ""}`} role="listbox" aria-label={ariaLabel}>
+      {(searchable || allowCustom) && (
+        <div className="cselect-search-wrap">
+          <Search size={14} aria-hidden="true" />
+          <input
+            ref={searchRef}
+            type="text"
+            className="cselect-search"
+            placeholder={allowCustom ? "Type or pick…" : searchPlaceholder}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setActiveIndex(0)
+            }}
+          />
+        </div>
+      )}
+
+      <div className="cselect-list">
+        {filtered.map((opt, idx) => {
+          const isSelected = String(opt.value) === String(value)
+          const isActive = idx === activeIndex
+          return (
+            <button
+              key={String(opt.value)}
+              type="button"
+              role="option"
+              aria-selected={isSelected}
+              className={`cselect-option ${isSelected ? "selected" : ""} ${isActive ? "focused" : ""}`}
+              onMouseEnter={() => setActiveIndex(idx)}
+              onClick={() => commitValue(opt.value)}
+            >
+              {showBadges ? (
+                <span className={`tone-pill tone-${opt.tone}`}>
+                  <span className="badge-dot" aria-hidden="true" />
+                  {opt.label}
+                </span>
+              ) : (
+                <span className="cselect-opt-label">{opt.label}</span>
+              )}
+              <span className="cselect-opt-right">
+                {opt.count !== undefined && <small className="cselect-count">{opt.count}</small>}
+                {isSelected && <Check size={14} className="cselect-check" aria-hidden="true" />}
+              </span>
+            </button>
+          )
+        })}
+
+        {allowCustom && query.trim() && !filtered.some((o) => o.label.toLowerCase() === query.trim().toLowerCase()) && (
+          <button
+            type="button"
+            className="cselect-option custom-use"
+            onClick={() => commitValue(query.trim())}
+          >
+            Use &ldquo;{query.trim()}&rdquo;
+          </button>
+        )}
+
+        {filtered.length === 0 && !allowCustom && (
+          <div className="cselect-empty">No matching options</div>
+        )}
+      </div>
+
+      {footerAction && (
+        <button
+          type="button"
+          className="cselect-footer-btn"
+          onClick={() => {
+            setOpen(false)
+            setQuery("")
+            footerAction.onClick?.()
+          }}
+        >
+          {footerAction.icon}
+          <span>{footerAction.label}</span>
+        </button>
+      )}
+    </div>
+  )
 
   return (
     <div
@@ -143,86 +255,7 @@ export function CustomSelect({
         </button>
       )}
 
-      {open && (
-        <div className="cselect-popover" role="listbox" aria-label={ariaLabel}>
-          {(searchable || allowCustom) && (
-            <div className="cselect-search-wrap">
-              <Search size={14} aria-hidden="true" />
-              <input
-                ref={searchRef}
-                type="text"
-                className="cselect-search"
-                placeholder={allowCustom ? "Type or pick…" : searchPlaceholder}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value)
-                  setActiveIndex(0)
-                }}
-              />
-            </div>
-          )}
-
-          <div className="cselect-list">
-            {filtered.map((opt, idx) => {
-              const isSelected = String(opt.value) === String(value)
-              const isActive = idx === activeIndex
-              return (
-                <button
-                  key={String(opt.value)}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  className={`cselect-option ${isSelected ? "selected" : ""} ${isActive ? "focused" : ""}`}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onClick={() => commitValue(opt.value)}
-                >
-                  {showBadges ? (
-                    <span className={`tone-pill tone-${opt.tone}`}>
-                      <span className="badge-dot" aria-hidden="true" />
-                      {opt.label}
-                    </span>
-                  ) : (
-                    <span className="cselect-opt-label">{opt.label}</span>
-                  )}
-                  <span className="cselect-opt-right">
-                    {opt.count !== undefined && <small className="cselect-count">{opt.count}</small>}
-                    {isSelected && <Check size={14} className="cselect-check" aria-hidden="true" />}
-                  </span>
-                </button>
-              )
-            })}
-
-            {allowCustom && query.trim() && !filtered.some((o) => o.label.toLowerCase() === query.trim().toLowerCase()) && (
-              <button
-                type="button"
-                className="cselect-option custom-use"
-                onClick={() => commitValue(query.trim())}
-              >
-                Use &ldquo;{query.trim()}&rdquo;
-              </button>
-            )}
-
-            {filtered.length === 0 && !allowCustom && (
-              <div className="cselect-empty">No matching options</div>
-            )}
-          </div>
-
-          {footerAction && (
-            <button
-              type="button"
-              className="cselect-footer-btn"
-              onClick={() => {
-                setOpen(false)
-                setQuery("")
-                footerAction.onClick?.()
-              }}
-            >
-              {footerAction.icon}
-              <span>{footerAction.label}</span>
-            </button>
-          )}
-        </div>
-      )}
+      {popover && (mobileViewport ? createPortal(popover, overlayTarget || document.body) : popover)}
     </div>
   )
 }
