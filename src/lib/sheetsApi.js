@@ -1,0 +1,395 @@
+import { TEMPLATES, validateName } from "./templates"
+import { todayDateString } from "./dates"
+
+const API_URL = (import.meta.env.VITE_SHEETS_API_URL || "").trim()
+const API_KEY = (import.meta.env.VITE_SHEETS_KEY || "").trim()
+
+export const isMockMode = !API_URL
+
+function newId() {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `id-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+}
+
+// ---------------------------------------------------------------------------
+// In-memory Mock Store (used only when VITE_SHEETS_API_URL is empty)
+// ---------------------------------------------------------------------------
+const today = todayDateString()
+
+function createInitialMockStore() {
+  const meta = [
+    {
+      domain: "Web Development",
+      table: "Payments",
+      sheetName: "Web Development - Payments",
+      template: "payments",
+      columns: TEMPLATES.payments.columns.map((c) => ({ ...c })),
+    },
+    {
+      domain: "Web Development",
+      table: "Projects",
+      sheetName: "Web Development - Projects",
+      template: "projects",
+      columns: TEMPLATES.projects.columns.map((c) => ({ ...c })),
+    },
+    {
+      domain: "Web Development",
+      table: "Leads",
+      sheetName: "Web Development - Leads",
+      template: "leads",
+      columns: TEMPLATES.leads.columns.map((c) => ({ ...c })),
+    },
+    {
+      domain: "Digital Marketing",
+      table: "Leads",
+      sheetName: "Digital Marketing - Leads",
+      template: "leads",
+      columns: TEMPLATES.leads.columns.map((c) => ({ ...c })),
+    },
+  ]
+
+  const rowsBySheet = {
+    "Web Development - Payments": [
+      {
+        ID: "pay-101",
+        "Project Name": "Maple & Main Rebrand",
+        "Total Amount": 185000,
+        "Received Amount": 125000,
+        "Received Date": "2026-12-04",
+        "Balance Amount": 60000,
+        "Next Payment Date": "2026-12-13",
+      },
+      {
+        ID: "pay-102",
+        "Project Name": "Northstar Launch Site",
+        "Total Amount": 240000,
+        "Received Amount": 240000,
+        "Received Date": "2026-11-28",
+        "Balance Amount": 0,
+        "Next Payment Date": "",
+      },
+      {
+        ID: "pay-103",
+        "Project Name": "Good Goods Storefront",
+        "Total Amount": 96000,
+        "Received Amount": 32000,
+        "Received Date": "2026-12-01",
+        "Balance Amount": 64000,
+        "Next Payment Date": "2026-12-07",
+      },
+    ],
+    "Web Development - Projects": [
+      {
+        ID: "prj-101",
+        "Project Name": "Maple & Main Rebrand",
+        Status: "In Progress",
+        "Start Date": "2026-10-22",
+        "End Date": "",
+        "Duration of Work": "49 days so far",
+      },
+      {
+        ID: "prj-102",
+        "Project Name": "Northstar Launch Site",
+        Status: "Completed",
+        "Start Date": "2026-09-03",
+        "End Date": "2026-11-27",
+        "Duration of Work": "2 months 25 days",
+      },
+      {
+        ID: "prj-103",
+        "Project Name": "Good Goods Storefront",
+        Status: "Paused",
+        "Start Date": "2026-11-18",
+        "End Date": "",
+        "Duration of Work": "22 days so far",
+      },
+    ],
+    "Web Development - Leads": [
+      {
+        ID: "ld-101",
+        "Lead Name": "Ari Patel",
+        Phone: "+91 98765 43210",
+        Source: "Referral",
+        Requirement: "Next.js SaaS dashboard",
+        Stage: "Negotiation",
+        "Follow-up Date": today,
+        Notes: "Shared estimate on Monday",
+      },
+      {
+        ID: "ld-102",
+        "Lead Name": "Mira Shah",
+        Phone: "+91 98123 45678",
+        Source: "Instagram",
+        Requirement: "E-commerce website",
+        Stage: "Proposal Sent",
+        "Follow-up Date": "2026-12-08",
+        Notes: "Check in after proposal",
+      },
+      {
+        ID: "ld-103",
+        "Lead Name": "Dev Rao",
+        Phone: "+91 98987 65432",
+        Source: "Website",
+        Requirement: "Product launch microsite",
+        Stage: "Won",
+        "Follow-up Date": "",
+        Notes: "Kickoff next week",
+      },
+    ],
+    "Digital Marketing - Leads": [
+      {
+        ID: "dm-101",
+        "Lead Name": "Kavya Nair",
+        Phone: "+91 97654 32109",
+        Source: "WhatsApp",
+        Requirement: "Meta Ads & SEO retainer",
+        Stage: "Contacted",
+        "Follow-up Date": today,
+        Notes: "Requested monthly case studies",
+      },
+    ],
+  }
+
+  return { meta, rowsBySheet }
+}
+
+let mockStore = createInitialMockStore()
+
+function mockDelay() {
+  return new Promise((resolve) => setTimeout(resolve, 120))
+}
+
+async function mockGet(action, params = {}) {
+  await mockDelay()
+  if (action === "meta") {
+    return mockStore.meta.map((item) => ({
+      ...item,
+      columns: item.columns.map((c) => ({ ...c, options: [...(c.options || [])] })),
+    }))
+  }
+  if (action === "rows") {
+    const sheet = params.sheet
+    const rows = mockStore.rowsBySheet[sheet]
+    if (!rows) return []
+    return rows.map((r) => ({ ...r }))
+  }
+  throw new Error(`Unknown mock action: ${action}`)
+}
+
+async function mockPost(payload) {
+  await mockDelay()
+  const { action } = payload
+
+  if (action === "createDomain") {
+    const domain = String(payload.domain || "").trim()
+    const existing = [...new Set(mockStore.meta.map((m) => m.domain))]
+    const err = validateName(domain, "Domain name", existing, 30)
+    if (err) throw new Error(err)
+    mockStore.meta.push({
+      domain,
+      table: "",
+      sheetName: "",
+      template: "blank",
+      columns: [],
+    })
+    return { ok: true, domain }
+  }
+
+  if (action === "deleteDomain") {
+    const domain = String(payload.domain || "").trim()
+    const toDelete = mockStore.meta.filter((m) => m.domain === domain)
+    toDelete.forEach((m) => {
+      if (m.sheetName) delete mockStore.rowsBySheet[m.sheetName]
+    })
+    mockStore.meta = mockStore.meta.filter((m) => m.domain !== domain)
+    return { ok: true }
+  }
+
+  if (action === "createTable") {
+    const domain = String(payload.domain || "").trim()
+    const table = String(payload.table || "").trim()
+    const template = String(payload.template || "blank")
+    const columns = (payload.columns || []).map((c) => ({
+      name: String(c.name).trim(),
+      type: c.type || "text",
+      options: Array.isArray(c.options) ? c.options : [],
+    }))
+
+    const existingTables = mockStore.meta
+      .filter((m) => m.domain === domain && m.table)
+      .map((m) => m.table)
+    const err = validateName(table, "Table name", existingTables, 60)
+    if (err) throw new Error(err)
+
+    const sheetName = `${domain} - ${table}`
+    const entry = { domain, table, sheetName, template, columns }
+
+    const placeholderIdx = mockStore.meta.findIndex((m) => m.domain === domain && !m.table)
+    if (placeholderIdx >= 0) {
+      mockStore.meta[placeholderIdx] = entry
+    } else {
+      mockStore.meta.push(entry)
+    }
+    mockStore.rowsBySheet[sheetName] = []
+    return { ok: true, entry }
+  }
+
+  if (action === "deleteTable") {
+    const { domain, table } = payload
+    const target = mockStore.meta.find((m) => m.domain === domain && m.table === table)
+    if (!target) throw new Error("Table not found")
+    if (target.sheetName) delete mockStore.rowsBySheet[target.sheetName]
+
+    const siblings = mockStore.meta.filter((m) => m.domain === domain && m.table && m.table !== table)
+    if (siblings.length === 0) {
+      mockStore.meta = mockStore.meta.map((m) =>
+        m.domain === domain && m.table === table
+          ? { domain, table: "", sheetName: "", template: "blank", columns: [] }
+          : m,
+      )
+    } else {
+      mockStore.meta = mockStore.meta.filter((m) => !(m.domain === domain && m.table === table))
+    }
+    return { ok: true }
+  }
+
+  if (action === "addColumn") {
+    const { domain, table, column } = payload
+    const target = mockStore.meta.find((m) => m.domain === domain && m.table === table)
+    if (!target) throw new Error("Table not found")
+    const err = validateName(
+      column?.name,
+      "Column name",
+      target.columns.map((c) => c.name),
+      80,
+    )
+    if (err) throw new Error(err)
+    const newCol = {
+      name: String(column.name).trim(),
+      type: column.type || "text",
+      options: Array.isArray(column.options) ? column.options : [],
+    }
+    target.columns = [...target.columns, newCol]
+    const rows = mockStore.rowsBySheet[target.sheetName] || []
+    mockStore.rowsBySheet[target.sheetName] = rows.map((r) => ({ ...r, [newCol.name]: "" }))
+    return { ok: true, columns: target.columns }
+  }
+
+  if (action === "deleteColumn") {
+    const { domain, table, columnName } = payload
+    if (String(columnName).toLowerCase() === "id") throw new Error("ID column cannot be deleted")
+    const target = mockStore.meta.find((m) => m.domain === domain && m.table === table)
+    if (!target) throw new Error("Table not found")
+    target.columns = target.columns.filter((c) => c.name !== columnName)
+    const rows = mockStore.rowsBySheet[target.sheetName] || []
+    mockStore.rowsBySheet[target.sheetName] = rows.map((r) => {
+      const copy = { ...r }
+      delete copy[columnName]
+      return copy
+    })
+    return { ok: true, columns: target.columns }
+  }
+
+  if (action === "add") {
+    const { sheet, data } = payload
+    const id = data?.ID || newId()
+    const row = { ...data, ID: id }
+    if (!mockStore.rowsBySheet[sheet]) mockStore.rowsBySheet[sheet] = []
+    mockStore.rowsBySheet[sheet] = [row, ...mockStore.rowsBySheet[sheet]]
+    return { ok: true, id }
+  }
+
+  if (action === "update") {
+    const { sheet, id, data } = payload
+    const rows = mockStore.rowsBySheet[sheet] || []
+    mockStore.rowsBySheet[sheet] = rows.map((r) =>
+      String(r.ID) === String(id) ? { ...r, ...data, ID: id } : r,
+    )
+    return { ok: true }
+  }
+
+  if (action === "delete") {
+    const { sheet, id } = payload
+    const rows = mockStore.rowsBySheet[sheet] || []
+    mockStore.rowsBySheet[sheet] = rows.filter((r) => String(r.ID) !== String(id))
+    return { ok: true }
+  }
+
+  throw new Error(`Unknown action: ${action}`)
+}
+
+// ---------------------------------------------------------------------------
+// Live Google Apps Script HTTP Client
+// ---------------------------------------------------------------------------
+async function parseResponse(response, fallbackError) {
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new Error(payload?.error || fallbackError)
+  }
+  if (payload?.error) {
+    throw new Error(payload.error)
+  }
+  return payload
+}
+
+async function apiGet(action, params = {}) {
+  if (isMockMode) return mockGet(action, params)
+
+  const url = new URL(API_URL)
+  if (API_KEY) url.searchParams.set("key", API_KEY)
+  url.searchParams.set("action", action)
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null) url.searchParams.set(k, String(v))
+  })
+
+  const response = await fetch(url.toString(), { cache: "no-store" })
+  return parseResponse(response, "Could not load spreadsheet data")
+}
+
+async function apiPost(payload) {
+  if (isMockMode) return mockPost(payload)
+
+  const response = await fetch(API_URL, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ key: API_KEY, ...payload }),
+  })
+  return parseResponse(response, "Could not save spreadsheet data")
+}
+
+// ---------------------------------------------------------------------------
+// Public API Methods
+// ---------------------------------------------------------------------------
+export async function getMeta() {
+  const data = await apiGet("meta")
+  if (Array.isArray(data)) return data
+  if (Array.isArray(data?.meta)) return data.meta
+  throw new Error("Invalid metadata response from Google Sheets")
+}
+
+export async function getRows(sheetName) {
+  const data = await apiGet("rows", { sheet: sheetName })
+  if (Array.isArray(data)) return data
+  if (Array.isArray(data?.rows)) return data.rows
+  throw new Error("Invalid rows response from Google Sheets")
+}
+
+export const createDomain = (domain) => apiPost({ action: "createDomain", domain })
+export const deleteDomain = (domain) => apiPost({ action: "deleteDomain", domain })
+
+export const createTable = ({ domain, table, template, columns }) =>
+  apiPost({ action: "createTable", domain, table, template, columns })
+
+export const deleteTable = ({ domain, table }) =>
+  apiPost({ action: "deleteTable", domain, table })
+
+export const addColumn = ({ domain, table, column }) =>
+  apiPost({ action: "addColumn", domain, table, column })
+
+export const deleteColumn = ({ domain, table, columnName }) =>
+  apiPost({ action: "deleteColumn", domain, table, columnName })
+
+export const addRow = (sheet, data) => apiPost({ action: "add", sheet, data })
+export const updateRow = (sheet, id, data) => apiPost({ action: "update", sheet, id, data })
+export const deleteRow = (sheet, id) => apiPost({ action: "delete", sheet, id })
