@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   AlertCircle,
+  Activity,
+  Bell,
+  Building2,
   BriefcaseBusiness,
+  CalendarDays,
   Check,
   CircleDollarSign,
   Copy,
   Download,
+  FileText,
+  LifeBuoy,
+  ListTodo,
   LayoutGrid,
+  Megaphone,
   Menu,
   Moon,
   MoreHorizontal,
@@ -17,8 +25,11 @@ import {
   Sun,
   Table2,
   Trash2,
+  Truck,
   UsersRound,
   X,
+  Wallet,
+  Receipt,
 } from "lucide-react"
 import {
   addColumn,
@@ -29,7 +40,9 @@ import {
   deleteDomain,
   deleteRow,
   deleteTable,
+  getActivityLog,
   getMeta,
+  getReminders,
   getRows,
   isMockMode,
   updateRow,
@@ -54,12 +67,26 @@ import { CreateDomainModal } from "./components/CreateDomainModal"
 import { CreateTableModal } from "./components/CreateTableModal"
 import { TableSettingsDrawer } from "./components/TableSettingsDrawer"
 import { ConfirmModal } from "./components/ConfirmModal"
+import { ActivityDrawer } from "./components/ActivityDrawer"
+import { ReminderCenter } from "./components/ReminderCenter"
+
+const SAVED_VIEWS_STORAGE_KEY = "bdm-tracker.saved-views.v1"
 
 const TEMPLATE_ICONS = {
   payments: CircleDollarSign,
   projects: BriefcaseBusiness,
   leads: UsersRound,
   blank: Table2,
+  paymentHistory: Receipt,
+  clients: Building2,
+  tasks: ListTodo,
+  invoices: FileText,
+  expenses: Wallet,
+  vendors: Truck,
+  campaigns: Megaphone,
+  contentCalendar: CalendarDays,
+  supportTickets: LifeBuoy,
+  contracts: FileText,
 }
 
 export default function App() {
@@ -74,7 +101,8 @@ export default function App() {
   // Search, Filters, Sort, Pagination, Selection, Column Visibility
   const [search, setSearch] = useState("")
   const [filters, setFilters] = useState(EMPTY_FILTERS)
-  const [savedFilters, setSavedFilters] = useState([])
+  const [savedFiltersByTable, setSavedFiltersByTable] = useState({})
+  const [savedViewsReady, setSavedViewsReady] = useState(false)
   const [sort, setSort] = useState({ column: "", dir: "asc" })
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
@@ -95,6 +123,14 @@ export default function App() {
   const [toast, setToast] = useState(null)
   const [busyRowId, setBusyRowId] = useState(null)
   const [confettiKey, setConfettiKey] = useState(0)
+  const [remindersOpen, setRemindersOpen] = useState(false)
+  const [remindersLoading, setRemindersLoading] = useState(false)
+  const [remindersError, setRemindersError] = useState("")
+  const [reminders, setReminders] = useState([])
+  const [activityOpen, setActivityOpen] = useState(false)
+  const [activityLoading, setActivityLoading] = useState(false)
+  const [activityError, setActivityError] = useState("")
+  const [activityEntries, setActivityEntries] = useState([])
 
   const today = todayDateString()
 
@@ -110,7 +146,9 @@ export default function App() {
       Boolean(createTableTemplate) ||
       showSettings ||
       Boolean(entryDrawer) ||
-      Boolean(confirmState)
+      Boolean(confirmState) ||
+      remindersOpen ||
+      activityOpen
     if (!overlayOpen) return
 
     window.dispatchEvent(new Event("bdm:close-selects"))
@@ -119,11 +157,69 @@ export default function App() {
     return () => {
       document.body.style.overflow = previousOverflow
     }
-  }, [mobileNavOpen, mobileMoreOpen, showCreateDomain, createTableTemplate, showSettings, entryDrawer, confirmState])
+  }, [
+    mobileNavOpen,
+    mobileMoreOpen,
+    showCreateDomain,
+    createTableTemplate,
+    showSettings,
+    entryDrawer,
+    confirmState,
+    remindersOpen,
+    activityOpen,
+  ])
 
   const notify = useCallback((message, type = "success") => {
     setToast({ message, type })
   }, [])
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SAVED_VIEWS_STORAGE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        const valid = parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
+          Object.values(parsed).every((presets) =>
+            Array.isArray(presets) &&
+            presets.every((preset) =>
+              preset &&
+              typeof preset.id === "string" &&
+              typeof preset.name === "string" &&
+              preset.filters &&
+              typeof preset.filters === "object",
+            ),
+          )
+        if (!valid) throw new Error("Saved views data is invalid")
+        setSavedFiltersByTable(parsed)
+      }
+      setSavedViewsReady(true)
+    } catch (err) {
+      notify(
+        `Saved views could not be loaded: ${err instanceof Error ? err.message : "storage is unavailable"}`,
+        "error",
+      )
+    }
+  }, [notify])
+
+  useEffect(() => {
+    if (!savedViewsReady) return
+    try {
+      window.localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, JSON.stringify(savedFiltersByTable))
+    } catch (err) {
+      notify(
+        `Saved views could not be saved: ${err instanceof Error ? err.message : "storage is unavailable"}`,
+        "error",
+      )
+    }
+  }, [notify, savedFiltersByTable, savedViewsReady])
+
+  useEffect(() => {
+    const handleApiWarning = (event) => {
+      notify(String(event.detail || "A related activity could not be recorded."), "error")
+    }
+    window.addEventListener("bdm:api-warning", handleApiWarning)
+    return () => window.removeEventListener("bdm:api-warning", handleApiWarning)
+  }, [notify])
 
   useEffect(() => {
     if (!toast || toast.type === "error") return
@@ -160,6 +256,8 @@ export default function App() {
     () => activeTables.find((t) => t.table === selectedTable) || null,
     [activeTables, selectedTable],
   )
+  const savedViewKey = activeTableMeta ? `${activeTableMeta.domain}::${activeTableMeta.table}` : ""
+  const savedFilters = savedViewKey ? savedFiltersByTable[savedViewKey] || [] : []
 
   const loadMeta = useCallback(
     async (preferredDomain, preferredTable) => {
@@ -219,6 +317,46 @@ export default function App() {
       void fetchTableRows(activeTableMeta.sheetName)
     }
   }, [activeTableMeta?.sheetName, fetchTableRows])
+
+  async function showReminders() {
+    setRemindersOpen(true)
+    setRemindersLoading(true)
+    setRemindersError("")
+    try {
+      setReminders(await getReminders())
+    } catch (err) {
+      setReminders([])
+      const message = err instanceof Error ? err.message : "Could not load reminders"
+      setRemindersError(message)
+      notify(message, "error")
+    } finally {
+      setRemindersLoading(false)
+    }
+  }
+
+  async function showActivityHistory() {
+    setActivityOpen(true)
+    setActivityLoading(true)
+    setActivityError("")
+    try {
+      setActivityEntries(await getActivityLog())
+    } catch (err) {
+      setActivityEntries([])
+      const message = err instanceof Error ? err.message : "Could not load activity history"
+      setActivityError(message)
+      notify(message, "error")
+    } finally {
+      setActivityLoading(false)
+    }
+  }
+
+  function openReminderTable(reminder) {
+    setRemindersOpen(false)
+    setSelectedDomain(reminder.domain)
+    setSelectedTable(reminder.table)
+    resetViewControls()
+    setSearch(reminder.subject)
+  }
 
   function resetViewControls() {
     setSearch("")
@@ -503,8 +641,31 @@ export default function App() {
     const projRows = rowsBySheet[projectsTable.sheetName] || []
     return [...new Set(projRows.map((r) => String(r["Project Name"] || "").trim()).filter(Boolean))]
   }, [activeTables, rowsBySheet])
+  const projectSheetName = activeTables.find((t) => t.template === "projects")?.sheetName
 
-  // Export CSV / Copy to clipboard
+  useEffect(() => {
+    if (
+      !["payments", "paymentHistory"].includes(activeTableMeta?.template) ||
+      !projectSheetName ||
+      rowsBySheet[projectSheetName]
+    ) return
+
+    let active = true
+    getRows(projectSheetName)
+      .then((projectRows) => {
+        if (active) {
+          setRowsBySheet((prev) => ({ ...prev, [projectSheetName]: projectRows }))
+        }
+      })
+      .catch((err) => {
+        if (active) notify(err instanceof Error ? err.message : "Could not load project suggestions", "error")
+      })
+    return () => {
+      active = false
+    }
+  }, [activeTableMeta?.template, projectSheetName, rowsBySheet, notify])
+
+  // Export filtered data / Copy to clipboard
   function buildCsvString() {
     if (!activeTableMeta) return ""
     const exportCols = ["ID", ...columns.map((c) => c.name)]
@@ -513,18 +674,42 @@ export default function App() {
       .join("\n")
   }
 
-  function exportCsv() {
-    const csv = buildCsvString()
-    if (!csv) return
-    const link = document.createElement("a")
-    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }))
-    link.download = `${activeTableMeta.domain}-${activeTableMeta.table}-${today}.csv`
-      .toLowerCase()
-      .replace(/\s+/g, "-")
-    link.click()
-    URL.revokeObjectURL(link.href)
-    setExportOpen(false)
-    notify("CSV downloaded")
+  async function exportPdf() {
+    if (!activeTableMeta) return
+    try {
+      const { createTablePdf } = await import("./lib/pdfExport")
+      const { doc, filename } = createTablePdf({
+        table: activeTableMeta,
+        columns,
+        rows: sortedRows,
+        hiddenColumns: hiddenCols,
+        filters,
+        search,
+        template,
+        date: today,
+      })
+      doc.save(filename)
+      setExportOpen(false)
+      notify(`PDF downloaded with ${sortedRows.length} filtered ${sortedRows.length === 1 ? "row" : "rows"}`)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not create PDF", "error")
+    }
+  }
+
+  async function downloadPaymentReceipt(row) {
+    if (!activeTableMeta) return
+    try {
+      const { createPaymentReceiptPdf } = await import("./lib/pdfExport")
+      const { doc, filename } = createPaymentReceiptPdf({
+        table: activeTableMeta,
+        row,
+        date: today,
+      })
+      doc.save(filename)
+      notify(`Receipt downloaded for ${row["Project Name"] || "payment"}`)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not create payment receipt", "error")
+    }
   }
 
   async function copyCsvToClipboard() {
@@ -830,8 +1015,8 @@ export default function App() {
                     </button>
                     {exportOpen && (
                       <div className="kebab-menu export-menu" onClick={(e) => e.stopPropagation()}>
-                        <button type="button" onClick={exportCsv}>
-                          <Download size={14} /> Download CSV
+                        <button type="button" onClick={exportPdf}>
+                          <Download size={14} /> Download PDF
                         </button>
                         <button type="button" onClick={() => void copyCsvToClipboard()}>
                           <Copy size={14} /> Copy to clipboard
@@ -859,6 +1044,27 @@ export default function App() {
                   </button>
                 </>
               )}
+
+              <button
+                type="button"
+                className="glass-btn icon-only notification-action"
+                onClick={() => void showReminders()}
+                aria-label={`Open reminders${reminders.length ? ` (${reminders.length})` : ""}`}
+                title="Follow-up and payment reminders"
+              >
+                <Bell size={16} aria-hidden="true" />
+                {reminders.length > 0 && <span className="notification-count">{reminders.length}</span>}
+              </button>
+
+              <button
+                type="button"
+                className="glass-btn icon-only"
+                onClick={() => void showActivityHistory()}
+                aria-label="Open activity history"
+                title="Activity history"
+              >
+                <Activity size={16} aria-hidden="true" />
+              </button>
 
               <button
                 type="button"
@@ -913,14 +1119,14 @@ export default function App() {
                 <h2>Add a table to {selectedDomain}</h2>
                 <p>Start with a ready-made template or design your own columns from scratch.</p>
                 <div className="quick-template-row">
-                  {["payments", "projects", "leads", "blank"].map((tplId) => {
+                  {Object.keys(TEMPLATES).map((tplId, index) => {
                     const tpl = TEMPLATES[tplId]
-                    const Icon = TEMPLATE_ICONS[tplId]
+                    const Icon = TEMPLATE_ICONS[tplId] || Table2
                     return (
                       <button
                         key={tplId}
                         type="button"
-                        className={`quick-tpl-card accent-${getTableAccent(tplId)}`}
+                        className={`quick-tpl-card accent-${getTableAccent(tplId, index)}`}
                         onClick={() => setCreateTableTemplate(tplId)}
                       >
                         <Icon size={20} aria-hidden="true" />
@@ -958,20 +1164,37 @@ export default function App() {
                   sort={sort}
                   onSortChange={setSort}
                   savedFilters={savedFilters}
-                  onSaveFilter={(name) =>
-                    setSavedFilters((prev) => [
+                  onSaveFilter={(name) => {
+                    if (!savedViewKey) return
+                    setSavedFiltersByTable((prev) => ({
                       ...prev,
-                      { id: `${Date.now()}`, name, filters: structuredClone(filters), search },
-                    ])
-                  }
+                      [savedViewKey]: [
+                        ...(prev[savedViewKey] || []),
+                        {
+                          id: `${Date.now()}`,
+                          name,
+                          filters: structuredClone(filters),
+                          search,
+                          sort: { ...sort },
+                          hiddenCols: [...hiddenCols],
+                        },
+                      ],
+                    }))
+                  }}
                   onApplySavedFilter={(preset) => {
                     setFilters(preset.filters)
                     setSearch(preset.search || "")
+                    setSort(preset.sort || { column: "", dir: "asc" })
+                    setHiddenCols(Array.isArray(preset.hiddenCols) ? preset.hiddenCols : [])
                     setPage(1)
                   }}
-                  onDeleteSavedFilter={(id) =>
-                    setSavedFilters((prev) => prev.filter((p) => p.id !== id))
-                  }
+                  onDeleteSavedFilter={(id) => {
+                    if (!savedViewKey) return
+                    setSavedFiltersByTable((prev) => ({
+                      ...prev,
+                      [savedViewKey]: (prev[savedViewKey] || []).filter((preset) => preset.id !== id),
+                    }))
+                  }}
                   activeFilterCount={activeFilterCount}
                 />
 
@@ -1023,6 +1246,7 @@ export default function App() {
                     onSortChange={setSort}
                     onEdit={(row) => setEntryDrawer({ mode: "edit", row })}
                     onDelete={requestDeleteRow}
+                    onReceipt={(row) => void downloadPaymentReceipt(row)}
                     onInlineDropdown={handleInlineDropdown}
                     onBulkUpdate={handleBulkUpdate}
                     onBulkDelete={handleBulkDelete}
@@ -1064,7 +1288,7 @@ export default function App() {
       {/* Mobile Bottom Nav + Floating Action Button */}
       {activeTables.length > 0 && (
         <nav className="mobile-bottom-nav" aria-label="Quick table navigation">
-          {(activeTables.length > 4 ? activeTables.slice(0, 3) : activeTables.slice(0, 4)).map((tbl, idx) => {
+          {activeTables.slice(0, 3).map((tbl, idx) => {
             const Icon = TEMPLATE_ICONS[tbl.template] || Table2
             const tblAccent = getTableAccent(tbl.template, idx)
             const active = tbl.table === selectedTable
@@ -1080,31 +1304,29 @@ export default function App() {
               </button>
             )
           })}
-          {activeTables.length > 4 && (
-            <button
-              type="button"
-              className={`mbn-item ${activeTables.slice(3).some((tbl) => tbl.table === selectedTable) ? "active" : ""}`}
-              onClick={() => {
-                setMobileNavOpen(false)
-                setMobileMoreOpen(true)
-              }}
-              aria-expanded={mobileMoreOpen}
-            >
-              <MoreHorizontal size={18} aria-hidden="true" />
-              <span>More</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className={`mbn-item ${activeTables.slice(3).some((tbl) => tbl.table === selectedTable) ? "active" : ""}`}
+            onClick={() => {
+              setMobileNavOpen(false)
+              setMobileMoreOpen(true)
+            }}
+            aria-expanded={mobileMoreOpen}
+          >
+            <MoreHorizontal size={18} aria-hidden="true" />
+            <span>More</span>
+          </button>
         </nav>
       )}
 
-      {mobileMoreOpen && activeTables.length > 4 && (
+      {mobileMoreOpen && activeTables.length > 0 && (
         <div
           className="mobile-more-backdrop"
           role="presentation"
           onClick={(e) => e.target === e.currentTarget && setMobileMoreOpen(false)}
         >
-          <section className="mobile-more-sheet" role="dialog" aria-modal="true" aria-label="More tables">
-            <h2>More tables</h2>
+          <section className="mobile-more-sheet" role="dialog" aria-modal="true" aria-label="More tables and tools">
+            <h2>More tables &amp; tools</h2>
             <div className="mobile-more-list">
               {activeTables.slice(3).map((tbl, idx) => {
                 const Icon = TEMPLATE_ICONS[tbl.template] || Table2
@@ -1122,6 +1344,46 @@ export default function App() {
                   </button>
                 )
               })}
+              <button
+                type="button"
+                className="mobile-more-action"
+                onClick={() => {
+                  setMobileMoreOpen(false)
+                  void showReminders()
+                }}
+              >
+                <Bell size={18} aria-hidden="true" /> Reminders
+              </button>
+              <button
+                type="button"
+                className="mobile-more-action"
+                onClick={() => {
+                  setMobileMoreOpen(false)
+                  void showActivityHistory()
+                }}
+              >
+                <Activity size={18} aria-hidden="true" /> Activity history
+              </button>
+              <button
+                type="button"
+                className="mobile-more-action"
+                onClick={() => {
+                  setMobileMoreOpen(false)
+                  void exportPdf()
+                }}
+              >
+                <Download size={18} aria-hidden="true" /> Download PDF
+              </button>
+              <button
+                type="button"
+                className="mobile-more-action"
+                onClick={() => {
+                  setMobileMoreOpen(false)
+                  void copyCsvToClipboard()
+                }}
+              >
+                <Copy size={18} aria-hidden="true" /> Copy to clipboard
+              </button>
             </div>
           </section>
         </div>
@@ -1176,6 +1438,25 @@ export default function App() {
           initial={entryDrawer.mode === "edit" ? entryDrawer.row : {}}
           onClose={() => setEntryDrawer(null)}
           onSave={handleSaveRow}
+        />
+      )}
+
+      {remindersOpen && (
+        <ReminderCenter
+          reminders={reminders}
+          loading={remindersLoading}
+          error={remindersError}
+          onClose={() => setRemindersOpen(false)}
+          onOpenTable={openReminderTable}
+        />
+      )}
+
+      {activityOpen && (
+        <ActivityDrawer
+          entries={activityEntries}
+          loading={activityLoading}
+          error={activityError}
+          onClose={() => setActivityOpen(false)}
         />
       )}
 

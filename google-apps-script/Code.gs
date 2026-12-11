@@ -1,8 +1,10 @@
 // BDM Tracker — Google Apps Script Web App (Dynamic Domains & Tables)
 // Set Script Property SPREADSHEET_ID to the target spreadsheet ID before deploying.
 // Optional: Set Script Property API_KEY to require ?key=... / { key } authentication.
+// For daily emails, set REMINDER_EMAILS and run installDailyReminderTrigger once.
 
 const META_SHEET_NAME = "_BDM_META";
+const ACTIVITY_SHEET_NAME = "_BDM_ACTIVITY";
 const INVALID_NAME_REGEX = /[:\\/?*\[\]]/;
 
 function doGet(e) {
@@ -23,6 +25,14 @@ function doGet(e) {
       return json({ rows: getSheetRows_(sheetName) });
     }
 
+    if (action === "activity") {
+      return json({ entries: getActivityLog_() });
+    }
+
+    if (action === "reminders") {
+      return json({ reminders: getReminders_() });
+    }
+
     return json({ error: "Unknown action: " + action });
   } catch (error) {
     return json({ error: String(error.message || error) });
@@ -35,28 +45,47 @@ function doPost(e) {
     checkApiKey_(body.key);
     const action = String(body.action || "");
 
+    let result;
     switch (action) {
       case "createDomain":
-        return json(createDomain_(body.domain));
+        result = createDomain_(body.domain);
+        break;
       case "deleteDomain":
-        return json(deleteDomain_(body.domain));
+        result = deleteDomain_(body.domain);
+        break;
       case "createTable":
-        return json(createTable_(body.domain, body.table, body.template, body.columns));
+        result = createTable_(body.domain, body.table, body.template, body.columns);
+        break;
       case "deleteTable":
-        return json(deleteTable_(body.domain, body.table));
+        result = deleteTable_(body.domain, body.table);
+        break;
       case "addColumn":
-        return json(addColumn_(body.domain, body.table, body.column));
+        result = addColumn_(body.domain, body.table, body.column);
+        break;
       case "deleteColumn":
-        return json(deleteColumn_(body.domain, body.table, body.columnName));
+        result = deleteColumn_(body.domain, body.table, body.columnName);
+        break;
       case "add":
-        return json(addRow_(body.sheet, body.data));
+        result = addRow_(body.sheet, body.data);
+        break;
       case "update":
-        return json(updateRow_(body.sheet, body.id, body.data));
+        result = updateRow_(body.sheet, body.id, body.data);
+        break;
       case "delete":
-        return json(deleteRow_(body.sheet, body.id));
+        result = deleteRow_(body.sheet, body.id);
+        break;
       default:
         throw new Error("Invalid action: " + action);
     }
+
+    try {
+      recordActivity_(action, body, result);
+    } catch (activityError) {
+      result.activityWarning =
+        "Data was saved, but activity history could not be recorded: " +
+        String(activityError.message || activityError);
+    }
+    return json(result);
   } catch (error) {
     return json({ error: String(error.message || error) });
   }
@@ -139,6 +168,185 @@ function getMeta_() {
     template: r.template,
     columns: r.columns,
   }));
+}
+
+function getOrCreateActivitySheet_(ss) {
+  let sheet = ss.getSheetByName(ACTIVITY_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(ACTIVITY_SHEET_NAME);
+    sheet.appendRow(["timestamp", "actor", "action", "domain", "table", "recordId", "details"]);
+    try {
+      sheet.hideSheet();
+    } catch (_) {}
+  }
+  return sheet;
+}
+
+function recordActivity_(action, body, result) {
+  const ss = getSpreadsheet_();
+  const sheet = getOrCreateActivitySheet_(ss);
+  const record = readMetaRecords_(ss).find(item => item.sheetName && item.sheetName === body.sheet);
+  const labels = {
+    createDomain: "Created domain",
+    deleteDomain: "Deleted domain",
+    createTable: "Created table",
+    deleteTable: "Deleted table",
+    addColumn: "Added column",
+    deleteColumn: "Deleted column",
+    add: "Added row",
+    update: "Updated row",
+    delete: "Deleted row",
+  };
+  let details = labels[action] || action;
+  if (action === "addColumn") details = "Added column " + String(body.column && body.column.name || "");
+  if (action === "deleteColumn") details = "Deleted column " + String(body.columnName || "");
+
+  sheet.appendRow([
+    new Date(),
+    Session.getActiveUser().getEmail() || "Single user",
+    action,
+    String(body.domain || (record && record.domain) || ""),
+    String(body.table || (record && record.table) || ""),
+    String((result && result.id) || body.id || ""),
+    details,
+  ]);
+}
+
+function getActivityLog_() {
+  const ss = getSpreadsheet_();
+  const sheet = ss.getSheetByName(ACTIVITY_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const timeZone = ss.getSpreadsheetTimeZone();
+  const values = sheet.getDataRange().getValues().slice(1).slice(-100).reverse();
+  return values.map((row, index) => ({
+    id: String(sheet.getLastRow() - index),
+    timestamp: row[0] instanceof Date
+      ? Utilities.formatDate(row[0], timeZone, "yyyy-MM-dd'T'HH:mm:ss")
+      : String(row[0] || ""),
+    actor: String(row[1] || "Single user"),
+    action: String(row[2] || ""),
+    domain: String(row[3] || ""),
+    table: String(row[4] || ""),
+    recordId: String(row[5] || ""),
+    details: String(row[6] || ""),
+  }));
+}
+
+function getReminders_() {
+  const ss = getSpreadsheet_();
+  const timeZone = ss.getSpreadsheetTimeZone();
+  const today = Utilities.formatDate(new Date(), timeZone, "yyyy-MM-dd");
+  const reminders = [];
+  readMetaRecords_(ss).forEach(record => {
+    if (!record.sheetName || (record.template !== "leads" && record.template !== "payments")) return;
+    getSheetRows_(record.sheetName).forEach(row => {
+      let dueDate = "";
+      let subject = "";
+      let kind = "";
+      let amount = 0;
+      if (record.template === "leads") {
+        dueDate = String(row["Follow-up Date"] || "").slice(0, 10);
+        if (["Won", "Lost"].includes(String(row.Stage || ""))) return;
+        subject = String(row["Lead Name"] || "Unnamed lead");
+        kind = "lead";
+      } else {
+        dueDate = String(row["Next Payment Date"] || "").slice(0, 10);
+        amount = row["Balance Amount"] !== "" && row["Balance Amount"] != null
+          ? Number(row["Balance Amount"])
+          : (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0);
+        if (!(amount > 0)) return;
+        subject = String(row["Project Name"] || "Unnamed project");
+        kind = "payment";
+      }
+
+      const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dueDate);
+      if (!dateParts) return;
+      const parsedDate = new Date(Date.UTC(
+        Number(dateParts[1]),
+        Number(dateParts[2]) - 1,
+        Number(dateParts[3]),
+      ));
+      if (
+        parsedDate.getUTCFullYear() !== Number(dateParts[1]) ||
+        parsedDate.getUTCMonth() !== Number(dateParts[2]) - 1 ||
+        parsedDate.getUTCDate() !== Number(dateParts[3])
+      ) return;
+      const daysUntil = Math.floor(
+        (new Date(dueDate + "T00:00:00Z").getTime() - new Date(today + "T00:00:00Z").getTime()) /
+          86400000,
+      );
+      if (daysUntil > 7) return;
+      reminders.push({
+        id: String(row.ID || ""),
+        kind: kind,
+        subject: subject,
+        dueDate: dueDate,
+        daysUntil: daysUntil,
+        amount: amount,
+        domain: record.domain,
+        table: record.table,
+        sheetName: record.sheetName,
+      });
+    });
+  });
+  return reminders.sort((a, b) => a.daysUntil - b.daysUntil || a.subject.localeCompare(b.subject));
+}
+
+function installDailyReminderTrigger() {
+  if (getReminderRecipients_().length === 0) {
+    throw new Error("Set REMINDER_EMAILS in Apps Script project settings before installing the reminder trigger.");
+  }
+  ScriptApp.getProjectTriggers()
+    .filter(trigger => trigger.getHandlerFunction() === "sendDailyReminderEmails")
+    .forEach(trigger => ScriptApp.deleteTrigger(trigger));
+  ScriptApp.newTrigger("sendDailyReminderEmails")
+    .timeBased()
+    .everyDays(1)
+    .atHour(8)
+    .create();
+  return "Daily reminder emails are scheduled around 8 AM in the Apps Script project time zone.";
+}
+
+function getReminderRecipients_() {
+  return String(
+    PropertiesService.getScriptProperties().getProperty("REMINDER_EMAILS") || "",
+  )
+    .split(",")
+    .map(email => email.trim())
+    .filter(Boolean);
+}
+
+function sendDailyReminderEmails() {
+  const recipients = getReminderRecipients_();
+  if (recipients.length === 0) {
+    throw new Error("Set REMINDER_EMAILS in Apps Script project settings before enabling email reminders.");
+  }
+
+  const reminders = getReminders_();
+  if (reminders.length === 0) return "No reminders to send.";
+
+  const lines = reminders.map(reminder => {
+    const dueLabel = reminder.daysUntil < 0
+      ? Math.abs(reminder.daysUntil) + " days overdue"
+      : reminder.daysUntil === 0
+        ? "due today"
+        : "due in " + reminder.daysUntil + " days";
+    const amount = reminder.kind === "payment"
+      ? " | Balance: INR " + Number(reminder.amount).toLocaleString("en-IN")
+      : "";
+    return "- " + reminder.kind.toUpperCase() + ": " + reminder.subject +
+      " (" + reminder.domain + " / " + reminder.table + "), " +
+      dueLabel + " on " + reminder.dueDate + amount;
+  });
+
+  MailApp.sendEmail({
+    to: recipients.join(","),
+    subject: "BDM Tracker: " + reminders.length + " upcoming reminder" + (reminders.length === 1 ? "" : "s"),
+    body: "Here are the leads and payments due within the next 7 days:\n\n" +
+      lines.join("\n") +
+      "\n\nOpen BDM Tracker to review each record.",
+  });
+  return "Reminder email sent.";
 }
 
 function createDomain_(domainRaw) {

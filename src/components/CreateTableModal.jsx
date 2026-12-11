@@ -1,5 +1,26 @@
 import { useState } from "react"
-import { ArrowDown, ArrowUp, BriefcaseBusiness, CircleDollarSign, FileSpreadsheet, Loader2, Plus, Trash2, UsersRound, X } from "lucide-react"
+import {
+  ArrowDown,
+  ArrowUp,
+  BriefcaseBusiness,
+  Building2,
+  CalendarDays,
+  CircleDollarSign,
+  FileSpreadsheet,
+  FileText,
+  LifeBuoy,
+  ListTodo,
+  Loader2,
+  Megaphone,
+  Plus,
+  Receipt,
+  Table2,
+  Trash2,
+  Truck,
+  UsersRound,
+  Wallet,
+  X,
+} from "lucide-react"
 import { COLUMN_TYPES, TEMPLATES, validateName } from "../lib/templates"
 import { CustomSelect } from "./CustomSelect"
 
@@ -8,6 +29,16 @@ const TEMPLATE_LIST = [
   { id: "payments", icon: CircleDollarSign },
   { id: "projects", icon: BriefcaseBusiness },
   { id: "leads", icon: UsersRound },
+  { id: "paymentHistory", icon: Receipt },
+  { id: "clients", icon: Building2 },
+  { id: "tasks", icon: ListTodo },
+  { id: "invoices", icon: FileText },
+  { id: "expenses", icon: Wallet },
+  { id: "vendors", icon: Truck },
+  { id: "campaigns", icon: Megaphone },
+  { id: "contentCalendar", icon: CalendarDays },
+  { id: "supportTickets", icon: LifeBuoy },
+  { id: "contracts", icon: Table2 },
 ]
 
 function cloneColumns(cols) {

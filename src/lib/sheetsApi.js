@@ -1,5 +1,6 @@
 import { TEMPLATES, validateName } from "./templates"
 import { todayDateString } from "./dates"
+import { buildReminders } from "./reminders"
 
 const API_URL = (import.meta.env.VITE_SHEETS_API_URL || "").trim()
 const API_KEY = (import.meta.env.VITE_SHEETS_KEY || "").trim()
@@ -151,7 +152,7 @@ function createInitialMockStore() {
     ],
   }
 
-  return { meta, rowsBySheet }
+  return { meta, rowsBySheet, activity: [] }
 }
 
 let mockStore = createInitialMockStore()
@@ -174,11 +175,44 @@ async function mockGet(action, params = {}) {
     if (!rows) return []
     return rows.map((r) => ({ ...r }))
   }
+  if (action === "activity") {
+    return mockStore.activity.slice(0, 100).map((entry) => ({ ...entry }))
+  }
+  if (action === "reminders") {
+    return buildReminders(mockStore.meta, mockStore.rowsBySheet, today)
+  }
   throw new Error(`Unknown mock action: ${action}`)
 }
 
 async function mockPost(payload) {
   await mockDelay()
+  const result = await mockPostAction(payload)
+  const target = mockStore.meta.find((entry) => entry.sheetName && entry.sheetName === payload.sheet)
+  const actionLabels = {
+    createDomain: "Created domain",
+    deleteDomain: "Deleted domain",
+    createTable: "Created table",
+    deleteTable: "Deleted table",
+    addColumn: "Added column",
+    deleteColumn: "Deleted column",
+    add: "Added row",
+    update: "Updated row",
+    delete: "Deleted row",
+  }
+  mockStore.activity.unshift({
+    id: newId(),
+    timestamp: new Date().toISOString(),
+    actor: "Single user",
+    action: payload.action,
+    domain: payload.domain || target?.domain || "",
+    table: payload.table || target?.table || "",
+    recordId: result.id || payload.id || "",
+    details: actionLabels[payload.action] || payload.action,
+  })
+  return result
+}
+
+async function mockPostAction(payload) {
   const { action } = payload
 
   if (action === "createDomain") {
@@ -347,6 +381,19 @@ async function apiGet(action, params = {}) {
   return parseResponse(response, "Could not load spreadsheet data")
 }
 
+async function apiGetFeature(action, feature) {
+  try {
+    return await apiGet(action)
+  } catch (error) {
+    if (error instanceof Error && error.message === `Unknown action: ${action}`) {
+      throw new Error(
+        `${feature} requires an updated Apps Script deployment. Deploy the latest google-apps-script/Code.gs as a new version.`,
+      )
+    }
+    throw error
+  }
+}
+
 async function apiPost(payload) {
   if (isMockMode) return mockPost(payload)
 
@@ -355,7 +402,11 @@ async function apiPost(payload) {
     headers: { "Content-Type": "text/plain;charset=utf-8" },
     body: JSON.stringify({ key: API_KEY, ...payload }),
   })
-  return parseResponse(response, "Could not save spreadsheet data")
+  const result = await parseResponse(response, "Could not save spreadsheet data")
+  if (result?.activityWarning && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("bdm:api-warning", { detail: result.activityWarning }))
+  }
+  return result
 }
 
 // ---------------------------------------------------------------------------
@@ -373,6 +424,20 @@ export async function getRows(sheetName) {
   if (Array.isArray(data)) return data
   if (Array.isArray(data?.rows)) return data.rows
   throw new Error("Invalid rows response from Google Sheets")
+}
+
+export async function getActivityLog() {
+  const data = await apiGetFeature("activity", "Activity history")
+  if (Array.isArray(data)) return data
+  if (Array.isArray(data?.entries)) return data.entries
+  throw new Error("Invalid activity history response from Google Sheets")
+}
+
+export async function getReminders() {
+  const data = await apiGetFeature("reminders", "Reminders")
+  if (Array.isArray(data)) return data
+  if (Array.isArray(data?.reminders)) return data.reminders
+  throw new Error("Invalid reminders response from Google Sheets")
 }
 
 export const createDomain = (domain) => apiPost({ action: "createDomain", domain })

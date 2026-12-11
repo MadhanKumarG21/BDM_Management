@@ -486,6 +486,8 @@ canvas {
 }
 
 .glass-header {
+  position: relative;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -590,6 +592,8 @@ canvas {
   align-items: center;
   gap: 8px;
 }
+.notification-action { position: relative; }
+.notification-count { position: absolute; top: -5px; right: -5px; min-width: 17px; height: 17px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--brand-danger); color: var(--white); font-size: 10px; font-weight: 800; line-height: 1; }
 
 .avatar-circle {
   width: 38px;
@@ -1851,6 +1855,29 @@ canvas {
 .kebab-menu button.danger svg { color: var(--brand-danger); }
 .kebab-menu button.danger:hover { background: var(--brand-danger-light); }
 .drawer-col-list { display: flex; flex-direction: column; gap: 8px; }
+.reminder-list,
+.activity-list { list-style: none; margin: 0; padding: 0; }
+.reminder-list { display: flex; flex-direction: column; gap: 10px; }
+.reminder-item { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--glass-bg); }
+.reminder-icon { width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; }
+.reminder-icon.payment { color: var(--brand-accent); background: var(--brand-accent-light); }
+.reminder-icon.lead { color: var(--brand-primary); background: var(--brand-primary-light); }
+.reminder-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.reminder-main strong { font-size: 13px; overflow-wrap: anywhere; }
+.reminder-main small,
+.reminder-detail { color: var(--ink-soft); font-size: 11px; }
+.reminder-detail { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.reminder-footer { align-items: center; justify-content: space-between; padding: 0 20px 16px; }
+.reminder-footer span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); font-size: 11px; }
+.reminder-empty,
+.activity-empty { display: flex; align-items: center; gap: 8px; color: var(--ink-soft); font-size: 13px; }
+.activity-list { display: flex; flex-direction: column; }
+.activity-item { position: relative; display: flex; gap: 12px; padding: 0 0 18px; }
+.activity-item:not(:last-child)::before { position: absolute; content: ""; left: 5px; top: 12px; bottom: 0; width: 1px; background: var(--line); }
+.activity-dot { z-index: 1; flex: 0 0 11px; width: 11px; height: 11px; margin-top: 4px; border-radius: 50%; background: var(--brand-primary); }
+.activity-item > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.activity-item strong { font-size: 13px; }
+.activity-item small { color: var(--ink-soft); font-size: 11px; overflow-wrap: anywhere; }
 .drawer-col-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--glass-bg); }
 .drawer-col-item strong { display: block; font-size: 13px; }
 .drawer-col-item small { color: var(--ink-soft); font-size: 11px; }
@@ -2184,8 +2211,9 @@ canvas {
   .stat-card-top { margin-bottom: 8px; }
   .stat-card-number {
     max-width: 100%;
-    overflow-wrap: anywhere;
-    font-size: 20px;
+    overflow-wrap: normal;
+    font-size: clamp(15px, 4.2vw, 18px);
+    white-space: nowrap;
   }
   .stat-card-label { font-size: 12px; }
   .stat-card-body { gap: 6px; align-items: center; }
@@ -2479,6 +2507,23 @@ canvas {
     padding: 6px 10px;
     border: 1px solid var(--glass-border);
   }
+  .mobile-more-action {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    min-height: 52px;
+    padding: 6px 10px;
+    border: 1px solid var(--glass-border);
+    border-radius: 12px;
+    background: var(--glass-bg);
+    color: var(--ink);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .reminder-item { grid-template-columns: 34px minmax(0, 1fr); }
+  .reminder-item > button { grid-column: 2; justify-self: start; }
+  .reminder-footer { align-items: flex-start; flex-direction: column; }
   .active-filters-row {
     max-width: 100%;
     flex-wrap: nowrap;
@@ -2747,6 +2792,15 @@ canvas {
   }
   .filter-popover .fp-check-list { max-height: 40dvh; }
   .fp-check-item { min-height: 40px; }
+  .col-vis-popover {
+    position: fixed;
+    top: auto;
+    right: 12px;
+    bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 8px);
+    max-height: min(60dvh, 500px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   .col-filter-chip,
   .quick-toggle-chip,
   .active-filter-chip,

@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react"
-import { ArrowDown, ArrowUp, Columns3, Edit3, Trash2 } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { createPortal } from "react-dom"
+import { ArrowDown, ArrowUp, Columns3, Edit3, Receipt, Trash2 } from "lucide-react"
 import {
   computeDurationText,
   daysUntil,
@@ -61,6 +62,7 @@ export function DataTable({
   onSortChange,
   onEdit,
   onDelete,
+  onReceipt,
   onInlineDropdown,
   onBulkUpdate,
   onBulkDelete,
@@ -76,7 +78,22 @@ export function DataTable({
   onPageSizeChange,
 }) {
   const [colsOpen, setColsOpen] = useState(false)
+  const [mobileViewport, setMobileViewport] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 767.98px)").matches,
+  )
   const today = todayDateString()
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767.98px)")
+    const updateViewport = () => setMobileViewport(media.matches)
+    updateViewport()
+    if (media.addEventListener) media.addEventListener("change", updateViewport)
+    else media.addListener(updateViewport)
+    return () => {
+      if (media.removeEventListener) media.removeEventListener("change", updateViewport)
+      else media.removeListener(updateViewport)
+    }
+  }, [])
 
   const visibleColumns = useMemo(
     () => columns.filter((c) => !hiddenCols.includes(c.name)),
@@ -108,6 +125,33 @@ export function DataTable({
       onSortChange({ column: colName, dir: "asc" })
     }
   }
+
+  const columnPopover = colsOpen && (
+    <div className="col-vis-popover" role="dialog" aria-label="Toggle columns">
+      <div className="fp-head">
+        <strong>Visible Columns</strong>
+        <button type="button" onClick={() => setColsOpen(false)}>
+          Done
+        </button>
+      </div>
+      <div className="fp-check-list">
+        {columns.map((c) => {
+          const visible = !hiddenCols.includes(c.name)
+          return (
+            <label className="fp-check-item" key={c.name}>
+              <input
+                type="checkbox"
+                checked={visible}
+                disabled={visible && visibleColumns.length <= 1}
+                onChange={() => onToggleColumn(c.name)}
+              />
+              <span>{c.name}</span>
+            </label>
+          )
+        })}
+      </div>
+    </div>
+  )
 
   return (
     <div className="data-table-shell">
@@ -144,33 +188,9 @@ export function DataTable({
           >
             <Columns3 size={14} aria-hidden="true" /> Columns
           </button>
-          {colsOpen && (
-            <div className="col-vis-popover" role="dialog" aria-label="Toggle columns">
-              <div className="fp-head">
-                <strong>Visible Columns</strong>
-                <button type="button" onClick={() => setColsOpen(false)}>
-                  Done
-                </button>
-              </div>
-              <div className="fp-check-list">
-                {columns.map((c) => {
-                  const visible = !hiddenCols.includes(c.name)
-                  return (
-                    <label className="fp-check-item" key={c.name}>
-                      <input
-                        type="checkbox"
-                        checked={visible}
-                        disabled={visible && visibleColumns.length <= 1}
-                        onChange={() => onToggleColumn(c.name)}
-                      />
-                      <span>{c.name}</span>
-                    </label>
-                  )
-                })}
-              </div>
-            </div>
-          )}
+          {colsOpen && !mobileViewport && columnPopover}
         </div>
+        {colsOpen && mobileViewport && createPortal(columnPopover, document.body)}
       </div>
 
       {/* Data Grid */}
@@ -255,6 +275,17 @@ export function DataTable({
                       />
                     </label>
                     <div className="row-actions">
+                      {template === "paymentHistory" && (
+                        <button
+                          type="button"
+                          className="row-icon-btn"
+                          aria-label="Download payment receipt"
+                          title="Download receipt"
+                          onClick={() => onReceipt(row)}
+                        >
+                          <Receipt size={15} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="row-icon-btn edit"

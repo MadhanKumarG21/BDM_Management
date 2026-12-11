@@ -86,6 +86,22 @@ export function EntryDrawer({
       }
     }
 
+    if (template === "paymentHistory") {
+      const amount = Number(values.Amount)
+      if (!String(values["Project Name"] || "").trim()) {
+        setError("Project Name is required for a payment record.")
+        return
+      }
+      if (!Number.isFinite(amount) || amount <= 0) {
+        setError("Payment amount must be greater than zero.")
+        return
+      }
+      if (!isValidBusinessDate(normalizeDateValue(values["Payment Date"]))) {
+        setError("Enter a valid Payment Date.")
+        return
+      }
+    }
+
     const payload = { ...values }
     columns.forEach((col) => {
       if (col.type === "date") {
@@ -156,7 +172,10 @@ export function EntryDrawer({
               }
 
               // Payments Project Name combobox suggesting from Projects table
-              if (template === "payments" && col.name === "Project Name" && projectSuggestions.length > 0) {
+              if (
+                col.name === "Project Name" &&
+                (template === "paymentHistory" || (template === "payments" && projectSuggestions.length > 0))
+              ) {
                 return (
                   <div className="float-field select-field" key={col.name}>
                     <label className="select-label">{col.name}</label>
