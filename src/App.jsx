@@ -46,6 +46,7 @@ import {
   getRows,
   isMockMode,
   updateRow,
+  updateDropdownOptions,
 } from "./lib/sheetsApi"
 import { todayDateString } from "./lib/dates"
 import {
@@ -483,6 +484,36 @@ export default function App() {
       ),
     )
     notify(`Column "${columnName}" deleted`)
+  }
+
+  async function handleUpdateDropdownOptions({ columnName, options, renames }) {
+    if (!activeTableMeta) return
+    const res = await updateDropdownOptions({
+      domain: activeTableMeta.domain,
+      table: activeTableMeta.table,
+      columnName,
+      options,
+      renames,
+    })
+    const renameMap = new Map(renames.map(({ from, to }) => [from, to]))
+    setMeta((prev) =>
+      prev.map((m) =>
+        m.domain === activeTableMeta.domain && m.table === activeTableMeta.table
+          ? { ...m, columns: res.columns || m.columns.map((col) =>
+              col.name === columnName ? { ...col, options } : col,
+            ) }
+          : m,
+      ),
+    )
+    setRowsBySheet((prev) => ({
+      ...prev,
+      [activeTableMeta.sheetName]: (prev[activeTableMeta.sheetName] || []).map((row) =>
+          renameMap.has(String(row[columnName]))
+            ? { ...row, [columnName]: renameMap.get(String(row[columnName])) }
+            : row,
+      ),
+    }))
+    notify(`Options for "${columnName}" updated`)
   }
 
   // Row CRUD + Confetti triggers
@@ -1425,6 +1456,7 @@ export default function App() {
           onClose={() => setShowSettings(false)}
           onAddColumn={handleAddColumn}
           onDeleteColumn={handleDeleteColumn}
+          onUpdateDropdownOptions={handleUpdateDropdownOptions}
         />
       )}
 

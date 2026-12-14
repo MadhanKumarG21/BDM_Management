@@ -13,6 +13,20 @@ function newId() {
     : `id-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 }
 
+function normalizeDropdownOptions(rawOptions) {
+  if (!Array.isArray(rawOptions)) return []
+  const seen = new Set()
+  return rawOptions.reduce((options, rawOption) => {
+    const option = String(rawOption || "").trim()
+    const key = option.toLowerCase()
+    if (option && !seen.has(key)) {
+      seen.add(key)
+      options.push(option)
+    }
+    return options
+  }, [])
+}
+
 // ---------------------------------------------------------------------------
 // In-memory Mock Store (used only when VITE_SHEETS_API_URL is empty)
 // ---------------------------------------------------------------------------
@@ -195,6 +209,7 @@ async function mockPost(payload) {
     deleteTable: "Deleted table",
     addColumn: "Added column",
     deleteColumn: "Deleted column",
+    updateDropdownOptions: "Updated dropdown options",
     add: "Added row",
     update: "Updated row",
     delete: "Deleted row",
@@ -322,6 +337,25 @@ async function mockPostAction(payload) {
       delete copy[columnName]
       return copy
     })
+    return { ok: true, columns: target.columns }
+  }
+
+  if (action === "updateDropdownOptions") {
+    const { domain, table, columnName } = payload
+    const target = mockStore.meta.find((m) => m.domain === domain && m.table === table)
+    if (!target) throw new Error("Table not found")
+    const column = target.columns.find((c) => c.name === columnName)
+    if (!column || column.type !== "dropdown") throw new Error("Dropdown column not found")
+    const options = normalizeDropdownOptions(payload.options)
+    if (options.length === 0) throw new Error("A dropdown must have at least one option")
+
+    const renameMap = new Map((payload.renames || []).map(({ from, to }) => [String(from), String(to)]))
+    mockStore.rowsBySheet[target.sheetName] = (mockStore.rowsBySheet[target.sheetName] || []).map((row) =>
+      renameMap.has(String(row[columnName]))
+        ? { ...row, [columnName]: renameMap.get(String(row[columnName])) }
+        : row,
+    )
+    column.options = options
     return { ok: true, columns: target.columns }
   }
 
@@ -454,6 +488,19 @@ export const addColumn = ({ domain, table, column }) =>
 
 export const deleteColumn = ({ domain, table, columnName }) =>
   apiPost({ action: "deleteColumn", domain, table, columnName })
+
+export async function updateDropdownOptions({ domain, table, columnName, options, renames }) {
+  try {
+    return await apiPost({ action: "updateDropdownOptions", domain, table, columnName, options, renames })
+  } catch (error) {
+    if (error instanceof Error && error.message === "Invalid action: updateDropdownOptions") {
+      throw new Error(
+        "Dropdown option editing requires the latest Apps Script deployment. Deploy the updated google-apps-script/Code.gs as a new version.",
+      )
+    }
+    throw error
+  }
+}
 
 export const addRow = (sheet, data) => apiPost({ action: "add", sheet, data })
 export const updateRow = (sheet, id, data) => apiPost({ action: "update", sheet, id, data })

@@ -65,6 +65,15 @@ function doPost(e) {
       case "deleteColumn":
         result = deleteColumn_(body.domain, body.table, body.columnName);
         break;
+      case "updateDropdownOptions":
+        result = updateDropdownOptions_(
+          body.domain,
+          body.table,
+          body.columnName,
+          body.options,
+          body.renames,
+        );
+        break;
       case "add":
         result = addRow_(body.sheet, body.data);
         break;
@@ -193,6 +202,7 @@ function recordActivity_(action, body, result) {
     deleteTable: "Deleted table",
     addColumn: "Added column",
     deleteColumn: "Deleted column",
+    updateDropdownOptions: "Updated dropdown options",
     add: "Added row",
     update: "Updated row",
     delete: "Deleted row",
@@ -200,6 +210,9 @@ function recordActivity_(action, body, result) {
   let details = labels[action] || action;
   if (action === "addColumn") details = "Added column " + String(body.column && body.column.name || "");
   if (action === "deleteColumn") details = "Deleted column " + String(body.columnName || "");
+  if (action === "updateDropdownOptions") {
+    details = "Updated dropdown options for " + String(body.columnName || "");
+  }
 
   sheet.appendRow([
     new Date(),
@@ -557,6 +570,62 @@ function deleteColumn_(domainRaw, tableRaw, columnNameRaw) {
   meta.getRange(target.rowIndex, 5).setValue(JSON.stringify(updatedCols));
 
   return { ok: true, columns: updatedCols };
+}
+
+function updateDropdownOptions_(domainRaw, tableRaw, columnNameRaw, optionsRaw, renamesRaw) {
+  const domain = String(domainRaw || "").trim();
+  const table = String(tableRaw || "").trim();
+  const columnName = String(columnNameRaw || "").trim();
+  const options = [];
+  const seen = {};
+  (Array.isArray(optionsRaw) ? optionsRaw : []).forEach(optionRaw => {
+    const option = String(optionRaw || "").trim();
+    const key = option.toLowerCase();
+    if (option && !seen[key]) {
+      seen[key] = true;
+      options.push(option);
+    }
+  });
+  if (options.length === 0) throw new Error("A dropdown must have at least one option");
+
+  const ss = getSpreadsheet_();
+  const meta = getOrCreateMetaSheet_(ss);
+  const target = readMetaRecords_(ss).find(r => r.domain === domain && r.table === table);
+  if (!target) throw new Error("Table not found");
+  const column = target.columns.find(c => c.name === columnName && c.type === "dropdown");
+  if (!column) throw new Error("Dropdown column not found");
+
+  const sheet = ss.getSheetByName(target.sheetName);
+  if (!sheet) throw new Error("Sheet tab not found");
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn())
+    .getDisplayValues()[0].map(value => String(value).trim());
+  const columnIndex = headers.findIndex(header => header === columnName);
+  if (columnIndex < 0) throw new Error("Dropdown column not found in sheet");
+
+  const validRenames = Array.isArray(renamesRaw) ? renamesRaw : [];
+  if (sheet.getLastRow() > 1 && validRenames.length > 0) {
+    const range = sheet.getRange(2, columnIndex + 1, sheet.getLastRow() - 1, 1);
+    const values = range.getValues();
+    const renameMap = [];
+    validRenames.forEach(rename => {
+      const from = String(rename && rename.from || "");
+      const to = String(rename && rename.to || "").trim();
+      if (from && to && (column.options || []).indexOf(from) >= 0) {
+        renameMap.push({ from: from, to: to });
+      }
+    });
+    const updatedValues = values.map(row => {
+      const rename = renameMap.find(item => item.from === String(row[0]));
+      return [rename ? rename.to : row[0]];
+    });
+    range.setValues(updatedValues);
+  }
+
+  const updatedColumns = target.columns.map(col =>
+    col.name === columnName ? Object.assign({}, col, { options: options }) : col,
+  );
+  meta.getRange(target.rowIndex, 5).setValue(JSON.stringify(updatedColumns));
+  return { ok: true, columns: updatedColumns };
 }
 
 function getSheetRows_(sheetName) {
