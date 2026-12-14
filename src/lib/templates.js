@@ -7,6 +7,8 @@ export const COLUMN_TYPES = [
   { value: "phone", label: "Phone" },
 ]
 
+export const CREATED_DATE_COLUMN_NAME = "Created Date"
+
 export const INVALID_NAME_REGEX = /[:\\/?*[\]]/
 
 export function validateName(raw, label, existingNames = [], maxLen = 0) {

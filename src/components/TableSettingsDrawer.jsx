@@ -1,7 +1,8 @@
 import { useState } from "react"
 import { Check, Loader2, Lock, Plus, Trash2, X } from "lucide-react"
-import { COLUMN_TYPES, validateName } from "../lib/templates"
+import { COLUMN_TYPES, CREATED_DATE_COLUMN_NAME, validateName } from "../lib/templates"
 import { CustomSelect } from "./CustomSelect"
+import { displayDate } from "../lib/dates"
 
 export function TableSettingsDrawer({
   tableMeta,
@@ -31,6 +32,10 @@ export function TableSettingsDrawer({
     )
     if (err) {
       setError(err)
+      return
+    }
+    if (colName.trim().toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase()) {
+      setError(`"${CREATED_DATE_COLUMN_NAME}" is added automatically.`)
       return
     }
     const options =
@@ -127,6 +132,9 @@ export function TableSettingsDrawer({
           <div>
             <span className="drawer-kicker">TABLE SETTINGS</span>
             <h2 id="drawer-title">{tableMeta.table}</h2>
+            <small className="table-created-date">
+              Created {tableMeta.createdDate ? displayDate(tableMeta.createdDate) : "date not recorded"}
+            </small>
           </div>
           <button type="button" className="drawer-close-btn" onClick={onClose} disabled={saving} aria-label="Close">
             <X size={18} />
@@ -158,6 +166,8 @@ export function TableSettingsDrawer({
                         <small>
                           {typeLabel}
                           {col.type === "dropdown" && col.options?.length ? ` (${col.options.join(", ")})` : ""}
+                          {` · Created ${col.createdDate ? displayDate(col.createdDate) : "date not recorded"}`}
+                          {col.system === "createdDate" ? " · System-managed" : ""}
                         </small>
                       </div>
                       <div className="drawer-col-actions">
@@ -194,8 +204,14 @@ export function TableSettingsDrawer({
                           <button
                             type="button"
                             className="icon-mini danger"
-                            disabled={saving || columns.length <= 1}
-                            title={columns.length <= 1 ? "At least one column is required" : `Delete ${col.name}`}
+                            disabled={saving || columns.length <= 1 || col.system === "createdDate"}
+                            title={
+                              col.system === "createdDate"
+                                ? `${col.name} is managed automatically`
+                                : columns.length <= 1
+                                  ? "At least one column is required"
+                                  : `Delete ${col.name}`
+                            }
                             aria-label={`Delete column ${col.name}`}
                             onClick={() => setConfirmDeleteCol(col.name)}
                           >

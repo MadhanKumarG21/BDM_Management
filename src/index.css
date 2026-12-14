@@ -1711,6 +1711,7 @@ canvas {
   letter-spacing: 0.08em;
   opacity: 0.85;
 }
+.table-created-date { display: block; margin-top: 3px; font-size: 11px; opacity: 0.85; }
 .drawer-grad-header h2,
 .modal-grad-header h2 {
   font-size: 20px;

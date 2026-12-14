@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Calendar, Hash, IndianRupee, Loader2, Phone, Sparkles, Tag, Type, X } from "lucide-react"
-import { computeDurationText, isValidBusinessDate, normalizeDateValue } from "../lib/dates"
+import { computeDurationText, displayDate, isValidBusinessDate, normalizeDateValue, todayDateString } from "../lib/dates"
 import { formatINR, isComputedColumn } from "../lib/templates"
 import { CustomSelect } from "./CustomSelect"
 
@@ -18,7 +18,9 @@ export function EntryDrawer({
     const start = {}
     columns.forEach((col) => {
       const raw = initial[col.name]
-      if (col.type === "date") {
+      if (col.system === "createdDate") {
+        start[col.name] = normalizeDateValue(raw) || todayDateString()
+      } else if (col.type === "date") {
         start[col.name] = normalizeDateValue(raw)
       } else if (col.type === "dropdown") {
         start[col.name] = raw !== undefined && raw !== "" ? String(raw) : col.options?.[0] || ""
@@ -148,7 +150,8 @@ export function EntryDrawer({
         <form className="drawer-form" onSubmit={handleSubmit}>
           <div className="drawer-fields-stack">
             {columns.map((col) => {
-              const computed = isComputedColumn(template, col.name)
+              const isCreatedDate = col.system === "createdDate"
+              const computed = isComputedColumn(template, col.name) || isCreatedDate
               const val = values[col.name] ?? ""
 
               if (computed) {
@@ -157,15 +160,17 @@ export function EntryDrawer({
                     ? formatINR(computedBalance)
                     : template === "projects" && col.name === "Duration of Work"
                       ? computedDuration || "—"
-                      : val || "—"
+                      : isCreatedDate
+                        ? displayDate(val)
+                        : val || "—"
                 return (
                   <div className="float-field readonly" key={col.name}>
                     <span className="float-icon" aria-hidden="true">
                       <Sparkles size={15} />
                     </span>
                     <div className="float-control">
-                      <label>{col.name} (auto-calculated)</label>
-                      <input value={displayVal} readOnly />
+                      <label>{col.name} ({isCreatedDate ? "automatic" : "auto-calculated"})</label>
+                      <input aria-label={`${col.name} (${isCreatedDate ? "automatic" : "auto-calculated"})`} value={displayVal} readOnly />
                     </div>
                   </div>
                 )

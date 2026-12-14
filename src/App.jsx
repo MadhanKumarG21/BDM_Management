@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertCircle,
   Activity,
@@ -40,6 +40,7 @@ import {
   deleteDomain,
   deleteRow,
   deleteTable,
+  ensureCreationDates,
   getActivityLog,
   getMeta,
   getReminders,
@@ -94,6 +95,7 @@ export default function App() {
   const [theme, setTheme] = useState("light")
   const [meta, setMeta] = useState([])
   const [loadingMeta, setLoadingMeta] = useState(true)
+  const creationDatesReady = useRef(false)
   const [selectedDomain, setSelectedDomain] = useState("")
   const [selectedTable, setSelectedTable] = useState("")
   const [rowsBySheet, setRowsBySheet] = useState({})
@@ -264,6 +266,10 @@ export default function App() {
     async (preferredDomain, preferredTable) => {
       setLoadingMeta(true)
       try {
+        if (!creationDatesReady.current) {
+          await ensureCreationDates()
+          creationDatesReady.current = true
+        }
         const list = await getMeta()
         setMeta(list)
         const domainNames = [...new Set(list.map((m) => m.domain).filter(Boolean))]
@@ -549,7 +555,14 @@ export default function App() {
       notify("Changes saved")
     } else {
       const res = await addRow(sheetName, data)
-      const newRow = { ...data, ID: res?.id || `row-${Date.now()}` }
+      const createdDateColumn = activeTableMeta.columns.find((column) => column.system === "createdDate")
+      const newRow = {
+        ...data,
+        ...(createdDateColumn
+          ? { [createdDateColumn.name]: res?.createdDate || today }
+          : {}),
+        ID: res?.id || `row-${Date.now()}`,
+      }
       setRowsBySheet((prev) => ({
         ...prev,
         [sheetName]: [newRow, ...(prev[sheetName] || [])],

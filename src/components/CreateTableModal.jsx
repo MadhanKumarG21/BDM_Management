@@ -21,7 +21,7 @@ import {
   Wallet,
   X,
 } from "lucide-react"
-import { COLUMN_TYPES, TEMPLATES, validateName } from "../lib/templates"
+import { COLUMN_TYPES, CREATED_DATE_COLUMN_NAME, TEMPLATES, validateName } from "../lib/templates"
 import { CustomSelect } from "./CustomSelect"
 
 const TEMPLATE_LIST = [
@@ -114,7 +114,16 @@ export function CreateTableModal({ domain, existingTables, initialTemplate = "bl
         setError(colErr)
         return
       }
+      const isBuiltInCreatedDate =
+        template === "supportTickets" &&
+        col.type === "date" &&
+        col.name.trim().toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase()
+      if (col.name.trim().toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase() && !isBuiltInCreatedDate) {
+        setError(`"${CREATED_DATE_COLUMN_NAME}" is added automatically.`)
+        return
+      }
       seen.push(col.name.trim())
+      if (isBuiltInCreatedDate) continue
       const options =
         col.type === "dropdown"
           ? col.optionsText
@@ -210,7 +219,7 @@ export function CreateTableModal({ domain, existingTables, initialTemplate = "bl
             <div className="builder-header-row">
               <div>
                 <span className="builder-label">Columns</span>
-                <small className="builder-sub">ID column is added automatically.</small>
+                <small className="builder-sub">ID and Created Date are added automatically.</small>
               </div>
               <button type="button" className="glass-btn compact-btn" onClick={addCol} disabled={saving}>
                 <Plus size={14} aria-hidden="true" /> Add Column

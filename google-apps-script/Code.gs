@@ -5,6 +5,7 @@
 
 const META_SHEET_NAME = "_BDM_META";
 const ACTIVITY_SHEET_NAME = "_BDM_ACTIVITY";
+const CREATED_DATE_COLUMN_NAME = "Created Date";
 const INVALID_NAME_REGEX = /[:\\/?*\[\]]/;
 
 function doGet(e) {
@@ -74,6 +75,9 @@ function doPost(e) {
           body.renames,
         );
         break;
+      case "ensureCreationDates":
+        result = ensureCreationDates_();
+        break;
       case "add":
         result = addRow_(body.sheet, body.data);
         break;
@@ -88,7 +92,7 @@ function doPost(e) {
     }
 
     try {
-      recordActivity_(action, body, result);
+      if (action !== "ensureCreationDates") recordActivity_(action, body, result);
     } catch (activityError) {
       result.activityWarning =
         "Data was saved, but activity history could not be recorded: " +
@@ -117,12 +121,18 @@ function getOrCreateMetaSheet_(ss) {
   let meta = ss.getSheetByName(META_SHEET_NAME);
   if (!meta) {
     meta = ss.insertSheet(META_SHEET_NAME);
-    meta.appendRow(["domain", "table", "sheetName", "template", "columns"]);
+    meta.appendRow(["domain", "table", "sheetName", "template", "columns", "createdDate"]);
     try {
       meta.hideSheet();
     } catch (_) {}
+  } else if (meta.getRange(1, 6).getDisplayValue() !== "createdDate") {
+    meta.getRange(1, 6).setValue("createdDate");
   }
   return meta;
+}
+
+function todayDate_(ss) {
+  return Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), "yyyy-MM-dd");
 }
 
 function validateName_(name, label, maxLen) {
@@ -162,6 +172,7 @@ function readMetaRecords_(ss) {
       sheetName: sheetName,
       template: template,
       columns: Array.isArray(columns) ? columns : [],
+      createdDate: String(row[5] || "").slice(0, 10),
     });
   }
   return records;
@@ -176,6 +187,7 @@ function getMeta_() {
     sheetName: r.sheetName,
     template: r.template,
     columns: r.columns,
+    createdDate: r.createdDate,
   }));
 }
 
@@ -370,7 +382,7 @@ function createDomain_(domainRaw) {
   if (records.some(r => r.domain.toLowerCase() === domain.toLowerCase())) {
     throw new Error('Domain "' + domain + '" already exists');
   }
-  meta.appendRow([domain, "", "", "", "[]"]);
+  meta.appendRow([domain, "", "", "", "[]", ""]);
   return { ok: true, domain: domain };
 }
 
@@ -425,6 +437,9 @@ function sanitizeColumns_(columns) {
   columns.forEach(col => {
     const name = validateName_(col && col.name, "Column name", 80);
     if (name.toLowerCase() === "id") return;
+    if (name.toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase()) {
+      throw new Error('"' + CREATED_DATE_COLUMN_NAME + '" is added automatically');
+    }
     if (seen[name.toLowerCase()]) {
       throw new Error('Duplicate column name "' + name + '"');
     }
@@ -442,10 +457,20 @@ function createTable_(domainRaw, tableRaw, templateRaw, columnsRaw) {
   const domain = validateName_(domainRaw, "Domain name", 30);
   const table = validateName_(tableRaw, "Table name", 60);
   const template = String(templateRaw || "blank").trim() || "blank";
-  const columns = sanitizeColumns_(columnsRaw);
-  if (columns.length === 0) throw new Error("At least one column is required");
+  const userColumns = sanitizeColumns_(columnsRaw);
+  if (userColumns.length === 0) throw new Error("At least one column is required");
 
   const ss = getSpreadsheet_();
+  const createdDate = todayDate_(ss);
+  const columns = userColumns
+    .map(col => Object.assign({}, col, { createdDate: createdDate }))
+    .concat([{
+      name: CREATED_DATE_COLUMN_NAME,
+      type: "date",
+      options: [],
+      createdDate: createdDate,
+      system: "createdDate",
+    }]);
   const meta = getOrCreateMetaSheet_(ss);
   const records = readMetaRecords_(ss);
 
@@ -460,9 +485,9 @@ function createTable_(domainRaw, tableRaw, templateRaw, columnsRaw) {
   sheet.appendRow(headers);
 
   const placeholder = domainRecords.find(r => !r.table);
-  const rowValues = [domain, table, sheetName, template, JSON.stringify(columns)];
+  const rowValues = [domain, table, sheetName, template, JSON.stringify(columns), createdDate];
   if (placeholder) {
-    meta.getRange(placeholder.rowIndex, 1, 1, 5).setValues([rowValues]);
+    meta.getRange(placeholder.rowIndex, 1, 1, 6).setValues([rowValues]);
   } else {
     meta.appendRow(rowValues);
   }
@@ -475,6 +500,7 @@ function createTable_(domainRaw, tableRaw, templateRaw, columnsRaw) {
       sheetName: sheetName,
       template: template,
       columns: columns,
+      createdDate: createdDate,
     },
   };
 }
@@ -502,7 +528,7 @@ function deleteTable_(domainRaw, tableRaw) {
   const remainingTables = domainRecords.filter(r => r.table && r.table !== table);
   if (remainingTables.length === 0) {
     // Keep domain alive as an empty domain
-    meta.getRange(target.rowIndex, 1, 1, 5).setValues([[domain, "", "", "", "[]"]]);
+    meta.getRange(target.rowIndex, 1, 1, 6).setValues([[domain, "", "", "", "[]", ""]]);
   } else {
     meta.deleteRow(target.rowIndex);
   }
@@ -515,6 +541,9 @@ function addColumn_(domainRaw, tableRaw, columnRaw) {
   const table = String(tableRaw || "").trim();
   const colName = validateName_(columnRaw && columnRaw.name, "Column name", 80);
   if (colName.toLowerCase() === "id") throw new Error("ID column is reserved");
+  if (colName.toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase()) {
+    throw new Error('"' + CREATED_DATE_COLUMN_NAME + '" is added automatically');
+  }
 
   const ss = getSpreadsheet_();
   const meta = getOrCreateMetaSheet_(ss);
@@ -530,6 +559,7 @@ function addColumn_(domainRaw, tableRaw, columnRaw) {
     name: colName,
     type: String((columnRaw && columnRaw.type) || "text"),
     options: Array.isArray(columnRaw && columnRaw.options) ? columnRaw.options.map(String).filter(Boolean) : [],
+    createdDate: todayDate_(ss),
   };
 
   const sheet = ss.getSheetByName(target.sheetName);
@@ -556,6 +586,10 @@ function deleteColumn_(domainRaw, tableRaw, columnNameRaw) {
   const records = readMetaRecords_(ss);
   const target = records.find(r => r.domain === domain && r.table === table);
   if (!target) throw new Error("Table not found");
+  const targetColumn = target.columns.find(column => column.name === colName);
+  if (targetColumn && targetColumn.system === "createdDate") {
+    throw new Error('"' + CREATED_DATE_COLUMN_NAME + '" is managed automatically');
+  }
 
   const sheet = ss.getSheetByName(target.sheetName);
   if (!sheet) throw new Error("Sheet tab not found");
@@ -628,6 +662,79 @@ function updateDropdownOptions_(domainRaw, tableRaw, columnNameRaw, optionsRaw, 
   return { ok: true, columns: updatedColumns };
 }
 
+function ensureCreationDates_() {
+  const ss = getSpreadsheet_();
+  const meta = getOrCreateMetaSheet_(ss);
+  const today = todayDate_(ss);
+  const records = readMetaRecords_(ss);
+
+  records.forEach(record => {
+    if (!record.table || !record.sheetName) return;
+    const sheet = ss.getSheetByName(record.sheetName);
+    if (!sheet) throw new Error('Sheet "' + record.sheetName + '" not found');
+
+    const columns = record.columns.map(column => Object.assign({}, column));
+    let createdDateColumn = columns.find(column =>
+      String(column.name || "").toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase(),
+    );
+    if (createdDateColumn && createdDateColumn.type !== "date") {
+      throw new Error('"' + CREATED_DATE_COLUMN_NAME + '" must be a date column in "' + record.table + '"');
+    }
+
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn())
+      .getDisplayValues()[0].map(value => String(value).trim());
+    let createdDateIndex = headers.findIndex(header =>
+      header.toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase(),
+    );
+    if (createdDateIndex < 0) {
+      createdDateIndex = headers.length;
+      sheet.getRange(1, createdDateIndex + 1).setValue(CREATED_DATE_COLUMN_NAME);
+    } else if (headers[createdDateIndex] !== CREATED_DATE_COLUMN_NAME) {
+      sheet.getRange(1, createdDateIndex + 1).setValue(CREATED_DATE_COLUMN_NAME);
+    }
+
+    if (!createdDateColumn) {
+      createdDateColumn = {
+        name: CREATED_DATE_COLUMN_NAME,
+        type: "date",
+        options: [],
+        createdDate: today,
+        system: "createdDate",
+      };
+      columns.push(createdDateColumn);
+    } else {
+      createdDateColumn.name = CREATED_DATE_COLUMN_NAME;
+      createdDateColumn.createdDate = createdDateColumn.createdDate || today;
+      createdDateColumn.system = "createdDate";
+    }
+
+    const lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      const lastColumn = sheet.getLastColumn();
+      const dataRange = sheet.getRange(2, 1, lastRow - 1, lastColumn);
+      const dataRows = dataRange.getValues();
+      let changed = false;
+      const updatedValues = dataRows.map(row => {
+        const value = row[createdDateIndex];
+        const hasOtherData = row.some((cell, index) =>
+          index !== createdDateIndex && cell != null && String(cell).trim() !== "",
+        );
+        if ((value == null || String(value).trim() === "") && hasOtherData) {
+          changed = true;
+          return [today];
+        }
+        return [value];
+      });
+      if (changed) {
+        sheet.getRange(2, createdDateIndex + 1, updatedValues.length, 1).setValues(updatedValues);
+      }
+    }
+
+    meta.getRange(record.rowIndex, 5).setValue(JSON.stringify(columns));
+  });
+  return { ok: true };
+}
+
 function getSheetRows_(sheetName) {
   const ss = getSpreadsheet_();
   const sheet = ss.getSheetByName(sheetName);
@@ -660,10 +767,17 @@ function addRow_(sheetName, data) {
   const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0].map(h => String(h).trim());
   const item = Object.assign({}, data || {});
   item.ID = item.ID || Utilities.getUuid();
+  if (headers.indexOf(CREATED_DATE_COLUMN_NAME) >= 0) {
+    item[CREATED_DATE_COLUMN_NAME] = todayDate_(ss);
+  }
 
   const rowValues = headers.map(h => (item[h] == null ? "" : item[h]));
   sheet.appendRow(rowValues);
-  return { ok: true, id: item.ID };
+  return {
+    ok: true,
+    id: item.ID,
+    createdDate: headers.indexOf(CREATED_DATE_COLUMN_NAME) >= 0 ? item[CREATED_DATE_COLUMN_NAME] : "",
+  };
 }
 
 function updateRow_(sheetName, id, data) {
@@ -688,6 +802,9 @@ function updateRow_(sheetName, id, data) {
 
   const merged = Object.assign(existing, data || {});
   merged.ID = id;
+  if (headers.indexOf(CREATED_DATE_COLUMN_NAME) >= 0) {
+    merged[CREATED_DATE_COLUMN_NAME] = existing[CREATED_DATE_COLUMN_NAME];
+  }
   const rowValues = headers.map((h, idx) => (merged[h] == null ? values[rowIndex][idx] : merged[h]));
   sheet.getRange(rowIndex + 1, 1, 1, headers.length).setValues([rowValues]);
   return { ok: true };

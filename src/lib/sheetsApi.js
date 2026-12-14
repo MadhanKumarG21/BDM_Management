@@ -1,4 +1,4 @@
-import { TEMPLATES, validateName } from "./templates"
+import { CREATED_DATE_COLUMN_NAME, TEMPLATES, validateName } from "./templates"
 import { todayDateString } from "./dates"
 import { buildReminders } from "./reminders"
 
@@ -201,6 +201,7 @@ async function mockGet(action, params = {}) {
 async function mockPost(payload) {
   await mockDelay()
   const result = await mockPostAction(payload)
+  if (payload.action === "ensureCreationDates") return result
   const target = mockStore.meta.find((entry) => entry.sheetName && entry.sheetName === payload.sheet)
   const actionLabels = {
     createDomain: "Created domain",
@@ -229,6 +230,36 @@ async function mockPost(payload) {
 
 async function mockPostAction(payload) {
   const { action } = payload
+
+  if (action === "ensureCreationDates") {
+    const migrationDate = todayDateString()
+    mockStore.meta = mockStore.meta.map((entry) => {
+      if (!entry.table || !entry.sheetName) return entry
+      const columns = [...entry.columns]
+      let createdDateColumn = columns.find((col) => col.name.toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase())
+      if (createdDateColumn && createdDateColumn.type !== "date") {
+        throw new Error(`"${CREATED_DATE_COLUMN_NAME}" must be a date column`)
+      }
+      if (!createdDateColumn) {
+        createdDateColumn = {
+          name: CREATED_DATE_COLUMN_NAME,
+          type: "date",
+          options: [],
+          createdDate: migrationDate,
+          system: "createdDate",
+        }
+        columns.push(createdDateColumn)
+      } else {
+        createdDateColumn.system = "createdDate"
+        createdDateColumn.createdDate = createdDateColumn.createdDate || migrationDate
+      }
+      mockStore.rowsBySheet[entry.sheetName] = (mockStore.rowsBySheet[entry.sheetName] || []).map((row) =>
+        row[CREATED_DATE_COLUMN_NAME] ? row : { ...row, [CREATED_DATE_COLUMN_NAME]: migrationDate },
+      )
+      return { ...entry, columns }
+    })
+    return { ok: true }
+  }
 
   if (action === "createDomain") {
     const domain = String(payload.domain || "").trim()
@@ -259,11 +290,23 @@ async function mockPostAction(payload) {
     const domain = String(payload.domain || "").trim()
     const table = String(payload.table || "").trim()
     const template = String(payload.template || "blank")
+    const createdDate = todayDateString()
     const columns = (payload.columns || []).map((c) => ({
       name: String(c.name).trim(),
       type: c.type || "text",
       options: Array.isArray(c.options) ? c.options : [],
+      createdDate,
     }))
+    if (columns.some((col) => col.name.toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase())) {
+      throw new Error(`"${CREATED_DATE_COLUMN_NAME}" is added automatically`)
+    }
+    columns.push({
+      name: CREATED_DATE_COLUMN_NAME,
+      type: "date",
+      options: [],
+      createdDate,
+      system: "createdDate",
+    })
 
     const existingTables = mockStore.meta
       .filter((m) => m.domain === domain && m.table)
@@ -272,7 +315,7 @@ async function mockPostAction(payload) {
     if (err) throw new Error(err)
 
     const sheetName = `${domain} - ${table}`
-    const entry = { domain, table, sheetName, template, columns }
+    const entry = { domain, table, sheetName, template, columns, createdDate }
 
     const placeholderIdx = mockStore.meta.findIndex((m) => m.domain === domain && !m.table)
     if (placeholderIdx >= 0) {
@@ -294,7 +337,7 @@ async function mockPostAction(payload) {
     if (siblings.length === 0) {
       mockStore.meta = mockStore.meta.map((m) =>
         m.domain === domain && m.table === table
-          ? { domain, table: "", sheetName: "", template: "blank", columns: [] }
+          ? { domain, table: "", sheetName: "", template: "blank", columns: [], createdDate: "" }
           : m,
       )
     } else {
@@ -314,10 +357,14 @@ async function mockPostAction(payload) {
       80,
     )
     if (err) throw new Error(err)
+    if (String(column.name).trim().toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase()) {
+      throw new Error(`"${CREATED_DATE_COLUMN_NAME}" is added automatically`)
+    }
     const newCol = {
       name: String(column.name).trim(),
       type: column.type || "text",
       options: Array.isArray(column.options) ? column.options : [],
+      createdDate: todayDateString(),
     }
     target.columns = [...target.columns, newCol]
     const rows = mockStore.rowsBySheet[target.sheetName] || []
@@ -330,6 +377,9 @@ async function mockPostAction(payload) {
     if (String(columnName).toLowerCase() === "id") throw new Error("ID column cannot be deleted")
     const target = mockStore.meta.find((m) => m.domain === domain && m.table === table)
     if (!target) throw new Error("Table not found")
+    if (target.columns.some((col) => col.name === columnName && col.system === "createdDate")) {
+      throw new Error(`"${CREATED_DATE_COLUMN_NAME}" is managed automatically`)
+    }
     target.columns = target.columns.filter((c) => c.name !== columnName)
     const rows = mockStore.rowsBySheet[target.sheetName] || []
     mockStore.rowsBySheet[target.sheetName] = rows.map((r) => {
@@ -362,17 +412,32 @@ async function mockPostAction(payload) {
   if (action === "add") {
     const { sheet, data } = payload
     const id = data?.ID || newId()
-    const row = { ...data, ID: id }
+    const target = mockStore.meta.find((entry) => entry.sheetName === sheet)
+    const createdDateColumn = target?.columns.find((col) => col.system === "createdDate")
+    const row = {
+      ...data,
+      ...(createdDateColumn ? { [createdDateColumn.name]: todayDateString() } : {}),
+      ID: id,
+    }
     if (!mockStore.rowsBySheet[sheet]) mockStore.rowsBySheet[sheet] = []
     mockStore.rowsBySheet[sheet] = [row, ...mockStore.rowsBySheet[sheet]]
-    return { ok: true, id }
+    return { ok: true, id, createdDate: createdDateColumn ? row[createdDateColumn.name] : "" }
   }
 
   if (action === "update") {
     const { sheet, id, data } = payload
     const rows = mockStore.rowsBySheet[sheet] || []
+    const target = mockStore.meta.find((entry) => entry.sheetName === sheet)
+    const createdDateColumn = target?.columns.find((col) => col.system === "createdDate")
     mockStore.rowsBySheet[sheet] = rows.map((r) =>
-      String(r.ID) === String(id) ? { ...r, ...data, ID: id } : r,
+      String(r.ID) === String(id)
+        ? {
+            ...r,
+            ...data,
+            ...(createdDateColumn ? { [createdDateColumn.name]: r[createdDateColumn.name] } : {}),
+            ID: id,
+          }
+        : r,
     )
     return { ok: true }
   }
@@ -451,6 +516,19 @@ export async function getMeta() {
   if (Array.isArray(data)) return data
   if (Array.isArray(data?.meta)) return data.meta
   throw new Error("Invalid metadata response from Google Sheets")
+}
+
+export async function ensureCreationDates() {
+  try {
+    return await apiPost({ action: "ensureCreationDates" })
+  } catch (error) {
+    if (error instanceof Error && error.message === "Invalid action: ensureCreationDates") {
+      throw new Error(
+        "Creation dates require the latest Apps Script deployment. Deploy the updated google-apps-script/Code.gs as a new version.",
+      )
+    }
+    throw error
+  }
 }
 
 export async function getRows(sheetName) {
