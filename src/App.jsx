@@ -47,7 +47,7 @@ import {
   getRows,
   isMockMode,
   updateRow,
-  updateDropdownOptions,
+  updateColumn,
 } from "./lib/sheetsApi"
 import { todayDateString } from "./lib/dates"
 import {
@@ -56,7 +56,7 @@ import {
   EMPTY_FILTERS,
   sortRows,
 } from "./lib/filters"
-import { TEMPLATES } from "./lib/templates"
+import { applyComputedFields, TEMPLATES } from "./lib/templates"
 import { getTableAccent } from "./lib/tones"
 import { ConfettiBurst } from "./components/ConfettiBurst"
 import { CustomSelect } from "./components/CustomSelect"
@@ -76,6 +76,7 @@ const SAVED_VIEWS_STORAGE_KEY = "bdm-tracker.saved-views.v1"
 
 const TEMPLATE_ICONS = {
   payments: CircleDollarSign,
+  finance: Wallet,
   projects: BriefcaseBusiness,
   leads: UsersRound,
   blank: Table2,
@@ -492,34 +493,55 @@ export default function App() {
     notify(`Column "${columnName}" deleted`)
   }
 
-  async function handleUpdateDropdownOptions({ columnName, options, renames }) {
+  async function handleUpdateColumn(column) {
     if (!activeTableMeta) return
-    const res = await updateDropdownOptions({
+    const previousName = column.columnName
+    const res = await updateColumn({
       domain: activeTableMeta.domain,
       table: activeTableMeta.table,
-      columnName,
-      options,
-      renames,
+      ...column,
     })
-    const renameMap = new Map(renames.map(({ from, to }) => [from, to]))
     setMeta((prev) =>
       prev.map((m) =>
         m.domain === activeTableMeta.domain && m.table === activeTableMeta.table
-          ? { ...m, columns: res.columns || m.columns.map((col) =>
-              col.name === columnName ? { ...col, options } : col,
-            ) }
+          ? { ...m, columns: res.columns }
           : m,
       ),
     )
+    const optionRenames = new Map((column.renames || []).map(({ from, to }) => [String(from), String(to)]))
     setRowsBySheet((prev) => ({
       ...prev,
-      [activeTableMeta.sheetName]: (prev[activeTableMeta.sheetName] || []).map((row) =>
-          renameMap.has(String(row[columnName]))
-            ? { ...row, [columnName]: renameMap.get(String(row[columnName])) }
-            : row,
-      ),
+      [activeTableMeta.sheetName]: (prev[activeTableMeta.sheetName] || []).map((row) => {
+        let updated = row
+        if (optionRenames.has(String(row[previousName]))) {
+          updated = { ...updated, [previousName]: optionRenames.get(String(row[previousName])) }
+        }
+        if (previousName !== column.name && Object.prototype.hasOwnProperty.call(updated, previousName)) {
+          updated = { ...updated, [column.name]: updated[previousName] }
+          delete updated[previousName]
+        }
+        return updated
+      }),
     }))
-    notify(`Options for "${columnName}" updated`)
+    if (previousName !== column.name) {
+      setSort((prev) => prev.column === previousName ? { ...prev, column: column.name } : prev)
+      setHiddenCols((prev) => prev.map((name) => name === previousName ? column.name : name))
+      setFilters((prev) => {
+        const renameKey = (values) => {
+          if (!Object.prototype.hasOwnProperty.call(values || {}, previousName)) return values
+          const { [previousName]: value, ...remaining } = values
+          return { ...remaining, [column.name]: value }
+        }
+        return {
+          ...prev,
+          dropdowns: renameKey(prev.dropdowns),
+          dates: renameKey(prev.dates),
+          ranges: renameKey(prev.ranges),
+          texts: renameKey(prev.texts),
+        }
+      })
+    }
+    notify(`Column "${column.name}" updated`)
   }
 
   // Row CRUD + Confetti triggers
@@ -532,7 +554,7 @@ export default function App() {
     if (templateName === "leads" && nextRow.Stage === "Won" && prevRow?.Stage !== "Won") {
       setConfettiKey((k) => k + 1)
     }
-    if (templateName === "payments") {
+    if (["payments", "finance"].includes(templateName)) {
       const nextBal = Number(nextRow["Balance Amount"] ?? 0)
       const prevBal = prevRow ? Number(prevRow["Balance Amount"] ?? 1) : 1
       if (nextBal === 0 && Number(nextRow["Total Amount"] || 0) > 0 && prevBal !== 0) {
@@ -602,7 +624,7 @@ export default function App() {
     const id = String(row.ID)
     setBusyRowId(id)
     try {
-      const updated = { ...row, [colName]: value }
+      const updated = applyComputedFields({ ...row, [colName]: value }, activeTableMeta.columns)
       await updateRow(sheetName, id, updated)
       setRowsBySheet((prev) => ({
         ...prev,
@@ -623,13 +645,19 @@ export default function App() {
       await Promise.all(
         selectedIds.map((id) => {
           const row = activeRows.find((r) => String(r.ID) === id)
-          return updateRow(sheetName, id, { ...row, [colName]: value })
+          return updateRow(
+            sheetName,
+            id,
+            applyComputedFields({ ...row, [colName]: value }, activeTableMeta.columns),
+          )
         }),
       )
       setRowsBySheet((prev) => ({
         ...prev,
         [sheetName]: (prev[sheetName] || []).map((r) =>
-          selectedIds.includes(String(r.ID)) ? { ...r, [colName]: value } : r,
+          selectedIds.includes(String(r.ID))
+            ? applyComputedFields({ ...r, [colName]: value }, activeTableMeta.columns)
+            : r,
         ),
       }))
       notify(`Updated ${selectedIds.length} rows`)
@@ -689,7 +717,7 @@ export default function App() {
 
   useEffect(() => {
     if (
-      !["payments", "paymentHistory"].includes(activeTableMeta?.template) ||
+      !["payments", "finance", "paymentHistory"].includes(activeTableMeta?.template) ||
       !projectSheetName ||
       rowsBySheet[projectSheetName]
     ) return
@@ -1468,8 +1496,8 @@ export default function App() {
           tableMeta={activeTableMeta}
           onClose={() => setShowSettings(false)}
           onAddColumn={handleAddColumn}
+          onUpdateColumn={handleUpdateColumn}
           onDeleteColumn={handleDeleteColumn}
-          onUpdateDropdownOptions={handleUpdateDropdownOptions}
         />
       )}
 

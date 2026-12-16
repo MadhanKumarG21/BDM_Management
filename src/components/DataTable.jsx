@@ -9,7 +9,7 @@ import {
   normalizeDateValue,
   todayDateString,
 } from "../lib/dates"
-import { formatINR, formatNumberIN } from "../lib/templates"
+import { calculateBalanceAmount, formatINR, formatNumberIN } from "../lib/templates"
 import { getOptionTone } from "../lib/tones"
 import { CustomSelect } from "./CustomSelect"
 
@@ -28,14 +28,14 @@ function HighlightText({ text, query }) {
   )
 }
 
-function getRowBorderTone(row, template, today) {
-  if (template === "payments") {
-    const bal =
-      row["Balance Amount"] !== undefined && row["Balance Amount"] !== ""
+function getRowBorderTone(row, template, today, columns) {
+  if (template === "payments" || template === "finance") {
+    const bal = calculateBalanceAmount(row, columns) ??
+      (row["Balance Amount"] !== undefined && row["Balance Amount"] !== ""
         ? Number(row["Balance Amount"])
-        : (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0)
+        : (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0))
     if (bal === 0) return "teal"
-    const due = daysUntil(row["Next Payment Date"])
+    const due = daysUntil(row["Next Payment Date"] || row["Due Date"])
     if (due !== null && due < 0) return "red"
     if (due !== null && due <= 7) return "amber"
     return "indigo"
@@ -230,8 +230,8 @@ export function DataTable({
             {pagedRows.map((row) => {
               const id = String(row.ID)
               const checked = selectedIds.includes(id)
-              const borderTone = getRowBorderTone(row, template, today)
-              const isPaid = template === "payments" && borderTone === "teal"
+              const borderTone = getRowBorderTone(row, template, today, columns)
+              const isPaid = ["payments", "finance"].includes(template) && borderTone === "teal"
               const isBusy = busyRowId === id
 
               return (
@@ -257,6 +257,7 @@ export function DataTable({
                         col,
                         colIdx,
                         row,
+                        columns,
                         template,
                         today,
                         search,
@@ -369,18 +370,23 @@ export function DataTable({
   )
 }
 
-function renderCell({ col, colIdx, row, template, today, search, isBusy, onInlineDropdown }) {
+function renderCell({ col, colIdx, row, columns, template, today, search, isBusy, onInlineDropdown }) {
   const value = row[col.name]
 
   if (template === "payments" && col.name === "Balance Amount") {
-    const bal =
-      value !== undefined && value !== ""
+    const bal = calculateBalanceAmount(row, columns) ??
+      (value !== undefined && value !== ""
         ? Number(value)
-        : (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0)
+        : (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0))
     return <strong className="money-strong">{formatINR(bal)}</strong>
   }
 
-  if (template === "payments" && col.name === "Next Payment Date") {
+  if (col.name === "Balance Amount") {
+    const balance = calculateBalanceAmount(row, columns)
+    if (balance !== null) return <strong className="money-strong">{formatINR(balance)}</strong>
+  }
+
+  if (["payments", "finance"].includes(template) && ["Next Payment Date", "Due Date"].includes(col.name)) {
     if (!value) return "—"
     const due = daysUntil(value)
     const tone = due !== null && due < 0 ? "red" : due !== null && due <= 7 ? "amber" : "slate"

@@ -1,7 +1,12 @@
 import { useState } from "react"
 import { Calendar, Hash, IndianRupee, Loader2, Phone, Sparkles, Tag, Type, X } from "lucide-react"
 import { computeDurationText, displayDate, isValidBusinessDate, normalizeDateValue, todayDateString } from "../lib/dates"
-import { formatINR, isComputedColumn } from "../lib/templates"
+import {
+  applyComputedFields,
+  calculateBalanceAmount,
+  formatINR,
+  isComputedColumnForTable,
+} from "../lib/templates"
 import { CustomSelect } from "./CustomSelect"
 
 export function EntryDrawer({
@@ -39,10 +44,7 @@ export function EntryDrawer({
     if (error) setError("")
   }
 
-  const computedBalance =
-    template === "payments"
-      ? Number(values["Total Amount"] || 0) - Number(values["Received Amount"] || 0)
-      : null
+  const computedBalance = calculateBalanceAmount(values, columns)
 
   const computedDuration =
     template === "projects"
@@ -62,20 +64,17 @@ export function EntryDrawer({
       }
     }
 
-    if (template === "payments") {
-      const hasTotal = columns.some((c) => c.name === "Total Amount")
-      const hasReceived = columns.some((c) => c.name === "Received Amount")
-      if (hasTotal && hasReceived) {
-        const total = Number(values["Total Amount"] || 0)
-        const received = Number(values["Received Amount"] || 0)
-        if (received < 0 || total < 0) {
-          setError("Amounts cannot be negative.")
-          return
-        }
-        if (received > total) {
-          setError("Received Amount cannot be greater than Total Amount.")
-          return
-        }
+    if (calculateBalanceAmount(values, columns) !== null) {
+      const amountColumn = columns.some((column) => column.name === "Total Amount") ? "Total Amount" : "Amount"
+      const total = Number(values[amountColumn] || 0)
+      const received = Number(values["Received Amount"] || 0)
+      if (received < 0 || total < 0) {
+        setError("Amounts cannot be negative.")
+        return
+      }
+      if (received > total) {
+        setError(`Received Amount cannot be greater than ${amountColumn}.`)
+        return
       }
     }
 
@@ -113,9 +112,7 @@ export function EntryDrawer({
       }
     })
 
-    if (template === "payments" && columns.some((c) => c.name === "Balance Amount")) {
-      payload["Balance Amount"] = Number(values["Total Amount"] || 0) - Number(values["Received Amount"] || 0)
-    }
+    Object.assign(payload, applyComputedFields(payload, columns))
     if (template === "projects" && columns.some((c) => c.name === "Duration of Work")) {
       payload["Duration of Work"] = computeDurationText(values["Start Date"], values["End Date"])
     }
@@ -151,12 +148,12 @@ export function EntryDrawer({
           <div className="drawer-fields-stack">
             {columns.map((col) => {
               const isCreatedDate = col.system === "createdDate"
-              const computed = isComputedColumn(template, col.name) || isCreatedDate
+              const computed = isComputedColumnForTable(template, col.name, columns) || isCreatedDate
               const val = values[col.name] ?? ""
 
               if (computed) {
                 const displayVal =
-                  template === "payments" && col.name === "Balance Amount"
+                  col.name === "Balance Amount" && computedBalance !== null
                     ? formatINR(computedBalance)
                     : template === "projects" && col.name === "Duration of Work"
                       ? computedDuration || "—"
@@ -179,7 +176,10 @@ export function EntryDrawer({
               // Payments Project Name combobox suggesting from Projects table
               if (
                 col.name === "Project Name" &&
-                (template === "paymentHistory" || (template === "payments" && projectSuggestions.length > 0))
+                (
+                  template === "paymentHistory" ||
+                  (["payments", "finance"].includes(template) && projectSuggestions.length > 0)
+                )
               ) {
                 return (
                   <div className="float-field select-field" key={col.name}>

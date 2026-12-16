@@ -2,7 +2,7 @@ import { jsPDF } from "jspdf"
 import autoTable from "jspdf-autotable"
 import { computeDurationText, displayDate } from "./dates"
 import { getQuickFilterDefs } from "./filters"
-import { formatNumberIN } from "./templates"
+import { calculateBalanceAmount, formatNumberIN } from "./templates"
 
 const DATE_PRESET_LABELS = {
   today: "Today",
@@ -54,12 +54,15 @@ function getFilterSummary(filters, search, columns, template) {
   return active.length ? active.join(" | ") : "No filters (all records)"
 }
 
-function getCellValue(row, column, template) {
+function getCellValue(row, column, template, columns) {
   const { name, type } = column
   let value = row[name]
 
-  if (template === "payments" && name === "Balance Amount" && (value === undefined || value === "")) {
-    value = (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0)
+  if (name === "Balance Amount") {
+    value = calculateBalanceAmount(row, columns) ?? value
+    if (["payments", "finance", "invoices"].includes(template) && (value === undefined || value === "")) {
+      value = (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0)
+    }
   }
   if (template === "projects" && name === "Duration of Work") {
     value = computeDurationText(row["Start Date"], row["End Date"]) || value
@@ -108,7 +111,7 @@ export function createTablePdf({ table, columns, rows, hiddenColumns, filters, s
     startY: tableStartY,
     margin: { left: margin, right: margin, top: margin, bottom: 14 },
     head: [reportColumns.map((column) => column.name)],
-    body: rows.map((row) => reportColumns.map((column) => getCellValue(row, column, template))),
+    body: rows.map((row) => reportColumns.map((column) => getCellValue(row, column, template, columns))),
     theme: "grid",
     styles: {
       font: "helvetica",

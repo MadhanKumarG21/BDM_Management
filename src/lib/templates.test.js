@@ -1,0 +1,19 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { calculateBalanceAmount, hasBalanceCalculation, TEMPLATES } from "./templates.js"
+
+test("calculates balances for payment and invoice columns", () => {
+  const paymentColumns = TEMPLATES.payments.columns
+  const invoiceColumns = TEMPLATES.invoices.columns
+  const financeColumns = TEMPLATES.finance.columns
+
+  assert.equal(calculateBalanceAmount({ "Total Amount": 150000, "Received Amount": 45000 }, paymentColumns), 105000)
+  assert.equal(calculateBalanceAmount({ Amount: 5500, "Received Amount": 0 }, invoiceColumns), 5500)
+  assert.equal(calculateBalanceAmount({ Amount: 150000, "Received Amount": 45000, Status: "Paid" }, invoiceColumns), 0)
+  assert.equal(calculateBalanceAmount({ "Total Amount": 8000, "Received Amount": 3000 }, financeColumns), 5000)
+})
+
+test("does not compute a balance without amount, received, and balance columns", () => {
+  assert.equal(hasBalanceCalculation(TEMPLATES.invoices.columns), true)
+  assert.equal(calculateBalanceAmount({ Amount: 100 }, [{ name: "Amount" }]), null)
+})

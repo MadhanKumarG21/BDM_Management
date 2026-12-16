@@ -1,4 +1,5 @@
 import { isValidBusinessDate, normalizeDateValue } from "./dates"
+import { calculateBalanceAmount } from "./templates"
 
 function daysBetween(date, today) {
   const [year, month, day] = date.split("-").map(Number)
@@ -32,13 +33,13 @@ export function buildReminders(tables, rowsBySheet, today) {
         }
       }
 
-      if (table.template === "payments") {
-        const dueDate = normalizeDateValue(row["Next Payment Date"])
+      if (table.template === "payments" || table.template === "finance") {
+        const dueDate = normalizeDateValue(row["Next Payment Date"] || row["Due Date"])
         const daysUntil = isValidBusinessDate(dueDate) ? daysBetween(dueDate, today) : null
-        const amount =
-          row["Balance Amount"] !== undefined && row["Balance Amount"] !== ""
+        const amount = calculateBalanceAmount(row, table.columns || []) ??
+          (row["Balance Amount"] !== undefined && row["Balance Amount"] !== ""
             ? Number(row["Balance Amount"])
-            : (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0)
+            : (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0))
         if (amount > 0 && daysUntil !== null && daysUntil <= 7) {
           reminders.push({
             id: String(row.ID),

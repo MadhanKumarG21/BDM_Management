@@ -1,4 +1,4 @@
-import { CREATED_DATE_COLUMN_NAME, TEMPLATES, validateName } from "./templates"
+import { COLUMN_TYPES, CREATED_DATE_COLUMN_NAME, TEMPLATES, validateName } from "./templates"
 import { todayDateString } from "./dates"
 import { buildReminders } from "./reminders"
 
@@ -209,6 +209,7 @@ async function mockPost(payload) {
     createTable: "Created table",
     deleteTable: "Deleted table",
     addColumn: "Added column",
+    updateColumn: "Updated column",
     deleteColumn: "Deleted column",
     updateDropdownOptions: "Updated dropdown options",
     add: "Added row",
@@ -390,6 +391,53 @@ async function mockPostAction(payload) {
     return { ok: true, columns: target.columns }
   }
 
+  if (action === "updateColumn") {
+    const { domain, table, columnName } = payload
+    const newName = String(payload.name || "").trim()
+    const target = mockStore.meta.find((m) => m.domain === domain && m.table === table)
+    if (!target) throw new Error("Table not found")
+    const column = target.columns.find((item) => item.name === columnName)
+    if (!column) throw new Error("Column not found")
+    if (column.system === "createdDate") throw new Error(`"${CREATED_DATE_COLUMN_NAME}" is managed automatically`)
+
+    const nameError = validateName(
+      newName,
+      "Column name",
+      target.columns.filter((item) => item.name !== columnName).map((item) => item.name),
+      80,
+    )
+    if (nameError) throw new Error(nameError)
+    if (newName.toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase()) {
+      throw new Error(`"${CREATED_DATE_COLUMN_NAME}" is managed automatically`)
+    }
+
+    const type = String(payload.type || "")
+    if (!COLUMN_TYPES.some((item) => item.value === type)) throw new Error("Invalid column type")
+    const options = type === "dropdown" ? normalizeDropdownOptions(payload.options) : []
+    if (type === "dropdown" && options.length === 0) throw new Error("A dropdown must have at least one option")
+
+    const renames = new Map((payload.renames || []).map(({ from, to }) => [String(from), String(to)]))
+    if (type === "dropdown" && column.type === "dropdown") {
+      mockStore.rowsBySheet[target.sheetName] = (mockStore.rowsBySheet[target.sheetName] || []).map((row) => {
+        if (!renames.has(String(row[columnName]))) return row
+        const updated = { ...row, [columnName]: renames.get(String(row[columnName])) }
+        return updated
+      })
+    }
+    if (newName !== columnName) {
+      mockStore.rowsBySheet[target.sheetName] = (mockStore.rowsBySheet[target.sheetName] || []).map((row) => {
+        if (!Object.prototype.hasOwnProperty.call(row, columnName)) return row
+        const updated = { ...row, [newName]: row[columnName] }
+        delete updated[columnName]
+        return updated
+      })
+    }
+    column.name = newName
+    column.type = type
+    column.options = options
+    return { ok: true, columns: target.columns }
+  }
+
   if (action === "updateDropdownOptions") {
     const { domain, table, columnName } = payload
     const target = mockStore.meta.find((m) => m.domain === domain && m.table === table)
@@ -566,6 +614,19 @@ export const addColumn = ({ domain, table, column }) =>
 
 export const deleteColumn = ({ domain, table, columnName }) =>
   apiPost({ action: "deleteColumn", domain, table, columnName })
+
+export async function updateColumn({ domain, table, columnName, name, type, options, renames }) {
+  try {
+    return await apiPost({ action: "updateColumn", domain, table, columnName, name, type, options, renames })
+  } catch (error) {
+    if (error instanceof Error && error.message === "Invalid action: updateColumn") {
+      throw new Error(
+        "Column editing requires the latest Apps Script deployment. Deploy the updated google-apps-script/Code.gs as a new version.",
+      )
+    }
+    throw error
+  }
+}
 
 export async function updateDropdownOptions({ domain, table, columnName, options, renames }) {
   try {

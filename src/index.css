@@ -2758,6 +2758,7 @@ canvas {
     max-width: calc(100vw - 32px);
     border-radius: 18px;
   }
+  .mobile-select-popover { z-index: 70; }
   .glass-modal.compact-modal .modal-actions {
     position: static;
     flex-direction: column-reverse;
@@ -2788,6 +2789,7 @@ canvas {
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  .keyboard-aware-popover .cselect-list { max-height: none; }
   .cselect-option { min-height: 44px; }
   .cselect-popover:has(.cselect-search:focus) {
     bottom: 8px;

@@ -27,6 +27,7 @@ import { CustomSelect } from "./CustomSelect"
 const TEMPLATE_LIST = [
   { id: "blank", icon: FileSpreadsheet },
   { id: "payments", icon: CircleDollarSign },
+  { id: "finance", icon: Wallet },
   { id: "projects", icon: BriefcaseBusiness },
   { id: "leads", icon: UsersRound },
   { id: "paymentHistory", icon: Receipt },

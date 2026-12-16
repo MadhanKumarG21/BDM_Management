@@ -1,4 +1,5 @@
 import { daysUntil, isValidBusinessDate, normalizeDateValue, todayDateString } from "./dates"
+import { calculateBalanceAmount } from "./templates"
 
 export const EMPTY_FILTERS = {
   dropdowns: {}, // { [colName]: string[] }
@@ -50,7 +51,7 @@ export function resolveDatePresetRange(preset) {
 }
 
 export function getQuickFilterDefs(template) {
-  if (template === "payments") {
+  if (template === "payments" || template === "finance") {
     return [
       { id: "hasBalance", label: "Has Balance", tone: "amber" },
       { id: "fullyPaid", label: "Fully Paid", tone: "teal" },
@@ -76,7 +77,9 @@ export function getQuickFilterDefs(template) {
   return []
 }
 
-function getRowBalance(row) {
+function getRowBalance(row, columns) {
+  const computed = calculateBalanceAmount(row, columns)
+  if (computed !== null) return computed
   if (row["Balance Amount"] !== undefined && row["Balance Amount"] !== "") {
     return Number(row["Balance Amount"]) || 0
   }
@@ -119,8 +122,8 @@ export function applyAllFilters(rows, columns, template, search, filters) {
       const hasMax = cfg.max !== "" && cfg.max !== undefined
       if (!hasMin && !hasMax) continue
       const num =
-        template === "payments" && colName === "Balance Amount"
-          ? getRowBalance(row)
+        ["payments", "finance"].includes(template) && colName === "Balance Amount"
+          ? getRowBalance(row, columns)
           : Number(row[colName])
       if (!Number.isFinite(num)) return false
       if (hasMin && num < Number(cfg.min)) return false
@@ -137,9 +140,9 @@ export function applyAllFilters(rows, columns, template, search, filters) {
 
     // 6. Template quick filters
     for (const qId of filters.quick || []) {
-      if (template === "payments") {
-        const bal = getRowBalance(row)
-        const dueDays = daysUntil(row["Next Payment Date"])
+      if (template === "payments" || template === "finance") {
+        const bal = getRowBalance(row, columns)
+        const dueDays = daysUntil(row["Next Payment Date"] || row["Due Date"])
         if (qId === "hasBalance" && bal <= 0) return false
         if (qId === "fullyPaid" && bal !== 0) return false
         if (qId === "dueThisWeek" && (dueDays === null || dueDays < 0 || dueDays > 7 || bal <= 0)) return false

@@ -23,6 +23,7 @@ export function CustomSelect({
   const [query, setQuery] = useState("")
   const [activeIndex, setActiveIndex] = useState(0)
   const [mobileViewport, setMobileViewport] = useState(false)
+  const [keyboardAwareStyle, setKeyboardAwareStyle] = useState(null)
   const rootRef = useRef(null)
   const popoverRef = useRef(null)
   const searchRef = useRef(null)
@@ -83,6 +84,35 @@ export function CustomSelect({
   }, [open])
 
   useEffect(() => {
+    if (!open || !mobileViewport || (!searchable && !allowCustom)) {
+      setKeyboardAwareStyle(null)
+      return
+    }
+
+    const viewport = window.visualViewport
+    const updatePosition = () => {
+      const top = viewport?.offsetTop || 0
+      const height = viewport?.height || window.innerHeight
+      const bottom = Math.max(8, window.innerHeight - top - height + 8)
+      setKeyboardAwareStyle({
+        top: `${top + 8}px`,
+        bottom: `${bottom}px`,
+        maxHeight: `${Math.max(0, height - 16)}px`,
+      })
+    }
+
+    updatePosition()
+    viewport?.addEventListener("resize", updatePosition)
+    viewport?.addEventListener("scroll", updatePosition)
+    window.addEventListener("resize", updatePosition)
+    return () => {
+      viewport?.removeEventListener("resize", updatePosition)
+      viewport?.removeEventListener("scroll", updatePosition)
+      window.removeEventListener("resize", updatePosition)
+    }
+  }, [open, mobileViewport, searchable, allowCustom])
+
+  useEffect(() => {
     if (open && (searchable || allowCustom)) {
       const id = requestAnimationFrame(() => searchRef.current?.focus())
       return () => cancelAnimationFrame(id)
@@ -126,14 +156,23 @@ export function CustomSelect({
   }
 
   const displayLabel = selectedOption?.label || value || placeholder
+  const keyboardSearchable = searchable || allowCustom
   const overlayTarget = mobileViewport
-    ? document.querySelector(".bottom-sheet-backdrop .bottom-sheet") ||
-      document.querySelector(".modal-backdrop [role='dialog']") ||
-      document.querySelector(".drawer-backdrop [role='dialog']") ||
-      document.querySelector(".drawer-backdrop")
+    ? keyboardSearchable
+      ? document.body
+      : document.querySelector(".bottom-sheet-backdrop .bottom-sheet") ||
+        document.querySelector(".modal-backdrop [role='dialog']") ||
+        document.querySelector(".drawer-backdrop [role='dialog']") ||
+        document.querySelector(".drawer-backdrop")
     : null
   const popover = open && (
-    <div ref={popoverRef} className={`cselect-popover ${mobileViewport ? "mobile-select-popover" : ""}`} role="listbox" aria-label={ariaLabel}>
+    <div
+      ref={popoverRef}
+      className={`cselect-popover ${mobileViewport ? "mobile-select-popover" : ""} ${keyboardAwareStyle ? "keyboard-aware-popover" : ""}`}
+      style={keyboardAwareStyle || undefined}
+      role="listbox"
+      aria-label={ariaLabel}
+    >
       {(searchable || allowCustom) && (
         <div className="cselect-search-wrap">
           <Search size={14} aria-hidden="true" />

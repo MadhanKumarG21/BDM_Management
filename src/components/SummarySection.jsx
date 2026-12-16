@@ -28,7 +28,7 @@ import {
   YAxis,
 } from "recharts"
 import { daysUntil, normalizeDateValue } from "../lib/dates"
-import { formatINR, formatNumberIN } from "../lib/templates"
+import { calculateBalanceAmount, formatINR, formatNumberIN } from "../lib/templates"
 
 function useAnimatedNumber(target, duration = 450) {
   const [display, setDisplay] = useState(target)
@@ -125,17 +125,17 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
       const totalVal = rows.reduce((s, r) => s + (Number(r["Total Amount"]) || 0), 0)
       const receivedVal = rows.reduce((s, r) => s + (Number(r["Received Amount"]) || 0), 0)
       const pendingVal = rows.reduce((s, r) => {
-        const bal =
-          r["Balance Amount"] !== undefined && r["Balance Amount"] !== ""
+        const bal = calculateBalanceAmount(r, columns) ??
+          (r["Balance Amount"] !== undefined && r["Balance Amount"] !== ""
             ? Number(r["Balance Amount"])
-            : (Number(r["Total Amount"]) || 0) - (Number(r["Received Amount"]) || 0)
+            : (Number(r["Total Amount"]) || 0) - (Number(r["Received Amount"]) || 0))
         return s + (Number.isFinite(bal) ? bal : 0)
       }, 0)
       const overdueCount = rows.filter((r) => {
-        const bal =
-          r["Balance Amount"] !== undefined && r["Balance Amount"] !== ""
+        const bal = calculateBalanceAmount(r, columns) ??
+          (r["Balance Amount"] !== undefined && r["Balance Amount"] !== ""
             ? Number(r["Balance Amount"])
-            : (Number(r["Total Amount"]) || 0) - (Number(r["Received Amount"]) || 0)
+            : (Number(r["Total Amount"]) || 0) - (Number(r["Received Amount"]) || 0))
         const d = daysUntil(r["Next Payment Date"])
         return bal > 0 && d !== null && d < 0
       }).length
@@ -277,7 +277,10 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
     const tones = ["teal", "amber", "indigo"]
     const chartColors = ["var(--brand-secondary)", "var(--brand-accent)", "var(--brand-primary)"]
     numCols.forEach((col, i) => {
-      const sum = rows.reduce((s, r) => s + (Number(r[col.name]) || 0), 0)
+      const sum = rows.reduce((s, r) => {
+        const computedBalance = col.name === "Balance Amount" ? calculateBalanceAmount(r, columns) : null
+        return s + (computedBalance ?? (Number(r[col.name]) || 0))
+      }, 0)
       cards.push({
         label: `Total ${col.name}`,
         value: sum,
@@ -286,7 +289,10 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
         icon: col.type === "currency" ? CircleDollarSign : Sparkles,
         visual: (
           <MiniBars
-            values={rows.slice(0, 6).map((r) => Math.max(0, Number(r[col.name]) || 0))}
+            values={rows.slice(0, 6).map((r) => {
+              const balance = col.name === "Balance Amount" ? calculateBalanceAmount(r, columns) : null
+              return Math.max(0, balance ?? (Number(r[col.name]) || 0))
+            })}
             color={chartColors[i % chartColors.length]}
           />
         ),
@@ -305,10 +311,10 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
         if (!byMonth.has(monthKey)) byMonth.set(monthKey, { name: monthKey, Received: 0, Pending: 0 })
         const entry = byMonth.get(monthKey)
         const rec = Number(r["Received Amount"]) || 0
-        const bal =
-          r["Balance Amount"] !== undefined && r["Balance Amount"] !== ""
+        const bal = calculateBalanceAmount(r, columns) ??
+          (r["Balance Amount"] !== undefined && r["Balance Amount"] !== ""
             ? Number(r["Balance Amount"])
-            : (Number(r["Total Amount"]) || 0) - rec
+            : (Number(r["Total Amount"]) || 0) - rec)
         entry.Received += rec
         entry.Pending += Math.max(0, bal)
       })
@@ -486,7 +492,11 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
                       }}
                     />
                     <Legend verticalAlign="bottom" height={24} />
-                    <Bar dataKey="count" radius={[0, 6, 6, 0]}>
+                    <Bar
+                      dataKey={template === "leads" ? "count" : "value"}
+                      name="Count"
+                      radius={[0, 6, 6, 0]}
+                    >
                       {chartData.map((entry, idx) => (
                         <Cell key={idx} fill={entry.fill} />
                       ))}

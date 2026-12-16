@@ -21,6 +21,10 @@ export const OPTION_TONES = {
   "Due soon": "amber",
   "Due Soon": "amber",
   Overdue: "red",
+  Draft: "slate",
+  Sent: "indigo",
+  "Partially Paid": "amber",
+  Paid: "teal",
   // Leads Source
   Referral: "teal",
   WhatsApp: "teal",
@@ -50,7 +54,7 @@ export const TABLE_ACCENTS = [
 ]
 
 export function getTableAccent(template, index = 0) {
-  if (template === "payments") return "amber"
+  if (template === "payments" || template === "finance") return "amber"
   if (template === "projects") return "teal"
   if (template === "leads") return "indigo"
   return TABLE_ACCENTS[index % TABLE_ACCENTS.length].id

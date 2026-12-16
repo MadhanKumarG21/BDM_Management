@@ -8,8 +8,8 @@ export function TableSettingsDrawer({
   tableMeta,
   onClose,
   onAddColumn,
+  onUpdateColumn,
   onDeleteColumn,
-  onUpdateDropdownOptions,
 }) {
   const [colName, setColName] = useState("")
   const [colType, setColType] = useState("text")
@@ -17,7 +17,9 @@ export function TableSettingsDrawer({
   const [error, setError] = useState("")
   const [saving, setSaving] = useState(false)
   const [confirmDeleteCol, setConfirmDeleteCol] = useState(null)
-  const [editingDropdown, setEditingDropdown] = useState("")
+  const [editingColumn, setEditingColumn] = useState("")
+  const [columnNameDraft, setColumnNameDraft] = useState("")
+  const [columnTypeDraft, setColumnTypeDraft] = useState("text")
   const [optionDraft, setOptionDraft] = useState([])
 
   const columns = tableMeta?.columns || []
@@ -81,15 +83,30 @@ export function TableSettingsDrawer({
     }
   }
 
-  function startEditingOptions(column) {
-    setEditingDropdown(column.name)
+  function startEditingColumn(column) {
+    setEditingColumn(column.name)
+    setColumnNameDraft(column.name)
+    setColumnTypeDraft(column.type)
     setOptionDraft((column.options || []).map((value) => ({ original: value, value })))
     setError("")
   }
 
-  async function handleSaveOptions(column) {
-    const options = optionDraft.map((option) => option.value.trim()).filter(Boolean)
-    if (options.length === 0) {
+  async function handleSaveColumn(column) {
+    const nameError = validateName(
+      columnNameDraft,
+      "Column name",
+      columns.filter((item) => item.name !== column.name).map((item) => item.name),
+      80,
+    )
+    if (nameError) {
+      setError(nameError)
+      return
+    }
+
+    const options = columnTypeDraft === "dropdown"
+      ? optionDraft.map((option) => option.value.trim()).filter(Boolean)
+      : []
+    if (columnTypeDraft === "dropdown" && options.length === 0) {
       setError("A dropdown must have at least one option.")
       return
     }
@@ -107,15 +124,17 @@ export function TableSettingsDrawer({
     setSaving(true)
     setError("")
     try {
-      await onUpdateDropdownOptions({
+      await onUpdateColumn({
         columnName: column.name,
+        name: columnNameDraft.trim(),
+        type: columnTypeDraft,
         options,
         renames,
       })
-      setEditingDropdown("")
+      setEditingColumn("")
       setOptionDraft([])
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update dropdown options")
+      setError(err instanceof Error ? err.message : "Could not update column")
     } finally {
       setSaving(false)
     }
@@ -157,7 +176,7 @@ export function TableSettingsDrawer({
               {columns.map((col) => {
                 const typeLabel = COLUMN_TYPES.find((t) => t.value === col.type)?.label || col.type
                 const isConfirming = confirmDeleteCol === col.name
-                const isEditingOptions = editingDropdown === col.name
+                const isEditing = editingColumn === col.name
                 return (
                   <div className="drawer-col-item-wrap" key={col.name}>
                     <div className="drawer-col-item">
@@ -171,14 +190,14 @@ export function TableSettingsDrawer({
                         </small>
                       </div>
                       <div className="drawer-col-actions">
-                        {col.type === "dropdown" && (
+                        {col.system !== "createdDate" && (
                           <button
                             type="button"
                             className="glass-btn compact-btn"
                             disabled={saving}
-                            onClick={() => isEditingOptions ? setEditingDropdown("") : startEditingOptions(col)}
+                            onClick={() => isEditing ? setEditingColumn("") : startEditingColumn(col)}
                           >
-                            {isEditingOptions ? "Cancel" : "Edit options"}
+                            {isEditing ? "Cancel" : "Edit"}
                           </button>
                         )}
                         {isConfirming ? (
@@ -220,50 +239,74 @@ export function TableSettingsDrawer({
                         )}
                       </div>
                     </div>
-                    {isEditingOptions && (
+                    {isEditing && (
                       <div className="dropdown-option-editor">
-                        <span className="builder-label">Options for {col.name}</span>
-                        {optionDraft.map((option, idx) => (
-                          <div className="dropdown-option-row" key={`${col.name}-${idx}`}>
-                            <input
-                              aria-label={`Option ${idx + 1} for ${col.name}`}
-                              value={option.value}
-                              onChange={(e) => setOptionDraft((prev) =>
-                                prev.map((item, itemIdx) =>
-                                  itemIdx === idx ? { ...item, value: e.target.value } : item,
-                                ),
-                              )}
-                              disabled={saving}
-                            />
+                        <label className="field-block full">
+                          <span>Column name</span>
+                          <input
+                            value={columnNameDraft}
+                            onChange={(e) => setColumnNameDraft(e.target.value)}
+                            disabled={saving}
+                          />
+                        </label>
+                        <div className="field-block full">
+                          <span>Type</span>
+                          <CustomSelect
+                            value={columnTypeDraft}
+                            options={COLUMN_TYPES}
+                            onChange={setColumnTypeDraft}
+                            disabled={saving}
+                            ariaLabel={`Type for ${col.name}`}
+                          />
+                        </div>
+                        {columnTypeDraft === "dropdown" && (
+                          <>
+                            <span className="builder-label">Options</span>
+                            {optionDraft.map((option, idx) => (
+                              <div className="dropdown-option-row" key={`${col.name}-${idx}`}>
+                                <input
+                                  aria-label={`Option ${idx + 1} for ${col.name}`}
+                                  value={option.value}
+                                  onChange={(e) => setOptionDraft((prev) =>
+                                    prev.map((item, itemIdx) =>
+                                      itemIdx === idx ? { ...item, value: e.target.value } : item,
+                                    ),
+                                  )}
+                                  disabled={saving}
+                                />
+                                <button
+                                  type="button"
+                                  className="icon-mini danger"
+                                  aria-label={`Remove option ${option.value || idx + 1}`}
+                                  title="Remove option"
+                                  disabled={saving}
+                                  onClick={() => setOptionDraft((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            ))}
+                          </>
+                        )}
+                        <div className="dropdown-options-actions">
+                          {columnTypeDraft === "dropdown" && (
                             <button
                               type="button"
-                              className="icon-mini danger"
-                              aria-label={`Remove option ${option.value || idx + 1}`}
-                              title="Remove option"
+                              className="glass-btn compact-btn"
                               disabled={saving}
-                              onClick={() => setOptionDraft((prev) => prev.filter((_, itemIdx) => itemIdx !== idx))}
+                              onClick={() => setOptionDraft((prev) => [...prev, { original: "", value: "" }])}
                             >
-                              <Trash2 size={14} />
+                              <Plus size={14} aria-hidden="true" /> Add option
                             </button>
-                          </div>
-                        ))}
-                        <div className="dropdown-options-actions">
-                          <button
-                            type="button"
-                            className="glass-btn compact-btn"
-                            disabled={saving}
-                            onClick={() => setOptionDraft((prev) => [...prev, { original: "", value: "" }])}
-                          >
-                            <Plus size={14} aria-hidden="true" /> Add option
-                          </button>
+                          )}
                           <button
                             type="button"
                             className="grad-btn compact-btn"
                             disabled={saving}
-                            onClick={() => handleSaveOptions(col)}
+                            onClick={() => handleSaveColumn(col)}
                           >
                             {saving ? <Loader2 className="spin" size={14} /> : <Check size={14} />}
-                            Save options
+                            Save changes
                           </button>
                         </div>
                       </div>

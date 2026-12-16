@@ -63,6 +63,17 @@ function doPost(e) {
       case "addColumn":
         result = addColumn_(body.domain, body.table, body.column);
         break;
+      case "updateColumn":
+        result = updateColumn_(
+          body.domain,
+          body.table,
+          body.columnName,
+          body.name,
+          body.type,
+          body.options,
+          body.renames,
+        );
+        break;
       case "deleteColumn":
         result = deleteColumn_(body.domain, body.table, body.columnName);
         break;
@@ -213,6 +224,7 @@ function recordActivity_(action, body, result) {
     createTable: "Created table",
     deleteTable: "Deleted table",
     addColumn: "Added column",
+    updateColumn: "Updated column",
     deleteColumn: "Deleted column",
     updateDropdownOptions: "Updated dropdown options",
     add: "Added row",
@@ -222,6 +234,7 @@ function recordActivity_(action, body, result) {
   let details = labels[action] || action;
   if (action === "addColumn") details = "Added column " + String(body.column && body.column.name || "");
   if (action === "deleteColumn") details = "Deleted column " + String(body.columnName || "");
+  if (action === "updateColumn") details = "Updated column " + String(body.columnName || "");
   if (action === "updateDropdownOptions") {
     details = "Updated dropdown options for " + String(body.columnName || "");
   }
@@ -263,7 +276,7 @@ function getReminders_() {
   const today = Utilities.formatDate(new Date(), timeZone, "yyyy-MM-dd");
   const reminders = [];
   readMetaRecords_(ss).forEach(record => {
-    if (!record.sheetName || (record.template !== "leads" && record.template !== "payments")) return;
+    if (!record.sheetName || !["leads", "payments", "finance"].includes(record.template)) return;
     getSheetRows_(record.sheetName).forEach(row => {
       let dueDate = "";
       let subject = "";
@@ -275,12 +288,16 @@ function getReminders_() {
         subject = String(row["Lead Name"] || "Unnamed lead");
         kind = "lead";
       } else {
-        dueDate = String(row["Next Payment Date"] || "").slice(0, 10);
-        amount = row["Balance Amount"] !== "" && row["Balance Amount"] != null
-          ? Number(row["Balance Amount"])
-          : (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0);
+        dueDate = String(row["Next Payment Date"] || row["Due Date"] || "").slice(0, 10);
+        amount = row["Status"] === "Paid"
+          ? 0
+          : record.template === "finance"
+            ? Math.max(0, (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0))
+            : row["Balance Amount"] !== "" && row["Balance Amount"] != null
+              ? Number(row["Balance Amount"])
+              : (Number(row["Total Amount"]) || 0) - (Number(row["Received Amount"]) || 0);
         if (!(amount > 0)) return;
-        subject = String(row["Project Name"] || "Unnamed project");
+        subject = String(row["Project Name"] || row.Client || "Unnamed project");
         kind = "payment";
       }
 
@@ -604,6 +621,76 @@ function deleteColumn_(domainRaw, tableRaw, columnNameRaw) {
   meta.getRange(target.rowIndex, 5).setValue(JSON.stringify(updatedCols));
 
   return { ok: true, columns: updatedCols };
+}
+
+function updateColumn_(domainRaw, tableRaw, columnNameRaw, nameRaw, typeRaw, optionsRaw, renamesRaw) {
+  const domain = String(domainRaw || "").trim();
+  const table = String(tableRaw || "").trim();
+  const columnName = String(columnNameRaw || "").trim();
+  const name = validateName_(nameRaw, "Column name", 80);
+  if (name.toLowerCase() === "id") throw new Error('"ID" is reserved and added automatically');
+  const type = String(typeRaw || "");
+  const validTypes = ["text", "number", "currency", "date", "dropdown", "phone"];
+  if (validTypes.indexOf(type) < 0) throw new Error("Invalid column type");
+  if (name.toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase()) {
+    throw new Error('"' + CREATED_DATE_COLUMN_NAME + '" is managed automatically');
+  }
+
+  const ss = getSpreadsheet_();
+  const meta = getOrCreateMetaSheet_(ss);
+  const target = readMetaRecords_(ss).find(r => r.domain === domain && r.table === table);
+  if (!target) throw new Error("Table not found");
+  const column = target.columns.find(item => item.name === columnName);
+  if (!column) throw new Error("Column not found");
+  if (column.system === "createdDate") {
+    throw new Error('"' + CREATED_DATE_COLUMN_NAME + '" is managed automatically');
+  }
+  if (target.columns.some(item => item.name !== columnName && item.name.toLowerCase() === name.toLowerCase())) {
+    throw new Error('Column "' + name + '" already exists');
+  }
+
+  const options = [];
+  const seen = {};
+  (type === "dropdown" && Array.isArray(optionsRaw) ? optionsRaw : []).forEach(optionRaw => {
+    const option = String(optionRaw || "").trim();
+    const key = option.toLowerCase();
+    if (option && !seen[key]) {
+      seen[key] = true;
+      options.push(option);
+    }
+  });
+  if (type === "dropdown" && options.length === 0) {
+    throw new Error("A dropdown must have at least one option");
+  }
+
+  const sheet = ss.getSheetByName(target.sheetName);
+  if (!sheet) throw new Error("Sheet tab not found");
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn())
+    .getDisplayValues()[0].map(value => String(value).trim());
+  const columnIndex = headers.findIndex(header => header === columnName);
+  if (columnIndex < 0) throw new Error("Column not found in sheet");
+
+  if (column.type === "dropdown" && type === "dropdown" && sheet.getLastRow() > 1) {
+    const renameMap = (Array.isArray(renamesRaw) ? renamesRaw : [])
+      .filter(rename => rename && (column.options || []).indexOf(String(rename.from || "")) >= 0)
+      .map(rename => ({ from: String(rename.from), to: String(rename.to || "").trim() }))
+      .filter(rename => rename.from && rename.to);
+    if (renameMap.length > 0) {
+      const range = sheet.getRange(2, columnIndex + 1, sheet.getLastRow() - 1, 1);
+      range.setValues(range.getValues().map(row => {
+        const rename = renameMap.find(item => item.from === String(row[0]));
+        return [rename ? rename.to : row[0]];
+      }));
+    }
+  }
+
+  if (name !== columnName) sheet.getRange(1, columnIndex + 1).setValue(name);
+  const updatedColumns = target.columns.map(item => item.name === columnName
+    ? Object.assign({}, item, { name: name, type: type, options: options })
+    : item,
+  );
+  meta.getRange(target.rowIndex, 5).setValue(JSON.stringify(updatedColumns));
+  return { ok: true, columns: updatedColumns };
 }
 
 function updateDropdownOptions_(domainRaw, tableRaw, columnNameRaw, optionsRaw, renamesRaw) {

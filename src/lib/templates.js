@@ -47,6 +47,30 @@ export const TEMPLATES = {
       { name: "Next Payment Date", type: "date", options: [] },
     ],
   },
+  finance: {
+    id: "finance",
+    label: "Finance",
+    description: "Invoices, installments and outstanding balances",
+    accent: "amber",
+    columns: [
+      { name: "Invoice Number", type: "text", options: [] },
+      { name: "Client", type: "text", options: [] },
+      { name: "Project Name", type: "text", options: [] },
+      { name: "Issue Date", type: "date", options: [] },
+      { name: "Due Date", type: "date", options: [] },
+      { name: "Total Amount", type: "currency", options: [] },
+      { name: "Received Amount", type: "currency", options: [] },
+      { name: "Received Date", type: "date", options: [] },
+      { name: "Balance Amount", type: "currency", options: [], computed: true },
+      { name: "Next Payment Date", type: "date", options: [] },
+      {
+        name: "Status",
+        type: "dropdown",
+        options: ["Draft", "Sent", "Partially Paid", "Paid", "Overdue"],
+      },
+      { name: "Notes", type: "text", options: [] },
+    ],
+  },
   projects: {
     id: "projects",
     label: "Projects",
@@ -146,6 +170,8 @@ export const TEMPLATES = {
       { name: "Issue Date", type: "date", options: [] },
       { name: "Due Date", type: "date", options: [] },
       { name: "Amount", type: "currency", options: [] },
+      { name: "Received Amount", type: "currency", options: [] },
+      { name: "Balance Amount", type: "currency", options: [], computed: true },
       { name: "Status", type: "dropdown", options: ["Draft", "Sent", "Partially Paid", "Paid", "Overdue"] },
       { name: "Notes", type: "text", options: [] },
     ],
@@ -245,9 +271,43 @@ export const TEMPLATES = {
 }
 
 export function isComputedColumn(template, columnName) {
-  if (template === "payments" && columnName === "Balance Amount") return true
+  if (["payments", "finance"].includes(template) && columnName === "Balance Amount") return true
   if (template === "projects" && columnName === "Duration of Work") return true
   return false
+}
+
+export function hasBalanceCalculation(columns = []) {
+  const names = new Set(columns.map((column) => String(column.name || "").toLowerCase()))
+  return (
+    names.has("balance amount") &&
+    names.has("received amount") &&
+    (names.has("total amount") || names.has("amount"))
+  )
+}
+
+export function calculateBalanceAmount(row, columns = []) {
+  if (!hasBalanceCalculation(columns)) return null
+  const amountColumn = columns.some((column) => column.name === "Total Amount")
+    ? "Total Amount"
+    : "Amount"
+  if (String(row.Status || "").trim().toLowerCase() === "paid") return 0
+  const total = Number(row[amountColumn]) || 0
+  const received = Number(row["Received Amount"]) || 0
+  return Math.max(0, total - received)
+}
+
+export function isComputedColumnForTable(template, columnName, columns = []) {
+  return (
+    isComputedColumn(template, columnName) ||
+    (columnName === "Balance Amount" && hasBalanceCalculation(columns))
+  )
+}
+
+export function applyComputedFields(row, columns = []) {
+  const updated = { ...row }
+  const balance = calculateBalanceAmount(updated, columns)
+  if (balance !== null) updated["Balance Amount"] = balance
+  return updated
 }
 
 export function formatINR(value) {
