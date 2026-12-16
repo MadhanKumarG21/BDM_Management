@@ -1,4 +1,10 @@
-import { COLUMN_TYPES, CREATED_DATE_COLUMN_NAME, TEMPLATES, validateName } from "./templates"
+import {
+  COLUMN_TYPES,
+  CREATED_DATE_COLUMN_NAME,
+  normalizeOptionColors,
+  TEMPLATES,
+  validateName,
+} from "./templates"
 import { todayDateString } from "./dates"
 import { buildReminders } from "./reminders"
 
@@ -296,6 +302,7 @@ async function mockPostAction(payload) {
       name: String(c.name).trim(),
       type: c.type || "text",
       options: Array.isArray(c.options) ? c.options : [],
+      optionColors: normalizeOptionColors(c.options, c.optionColors),
       createdDate,
     }))
     if (columns.some((col) => col.name.toLowerCase() === CREATED_DATE_COLUMN_NAME.toLowerCase())) {
@@ -365,6 +372,7 @@ async function mockPostAction(payload) {
       name: String(column.name).trim(),
       type: column.type || "text",
       options: Array.isArray(column.options) ? column.options : [],
+      optionColors: normalizeOptionColors(column.options, column.optionColors),
       createdDate: todayDateString(),
     }
     target.columns = [...target.columns, newCol]
@@ -415,6 +423,7 @@ async function mockPostAction(payload) {
     if (!COLUMN_TYPES.some((item) => item.value === type)) throw new Error("Invalid column type")
     const options = type === "dropdown" ? normalizeDropdownOptions(payload.options) : []
     if (type === "dropdown" && options.length === 0) throw new Error("A dropdown must have at least one option")
+    const optionColors = normalizeOptionColors(options, payload.optionColors)
 
     const renames = new Map((payload.renames || []).map(({ from, to }) => [String(from), String(to)]))
     if (type === "dropdown" && column.type === "dropdown") {
@@ -435,6 +444,7 @@ async function mockPostAction(payload) {
     column.name = newName
     column.type = type
     column.options = options
+    column.optionColors = optionColors
     return { ok: true, columns: target.columns }
   }
 
@@ -446,6 +456,7 @@ async function mockPostAction(payload) {
     if (!column || column.type !== "dropdown") throw new Error("Dropdown column not found")
     const options = normalizeDropdownOptions(payload.options)
     if (options.length === 0) throw new Error("A dropdown must have at least one option")
+    const optionColors = normalizeOptionColors(options, column.optionColors)
 
     const renameMap = new Map((payload.renames || []).map(({ from, to }) => [String(from), String(to)]))
     mockStore.rowsBySheet[target.sheetName] = (mockStore.rowsBySheet[target.sheetName] || []).map((row) =>
@@ -454,6 +465,7 @@ async function mockPostAction(payload) {
         : row,
     )
     column.options = options
+    column.optionColors = optionColors
     return { ok: true, columns: target.columns }
   }
 
@@ -615,9 +627,9 @@ export const addColumn = ({ domain, table, column }) =>
 export const deleteColumn = ({ domain, table, columnName }) =>
   apiPost({ action: "deleteColumn", domain, table, columnName })
 
-export async function updateColumn({ domain, table, columnName, name, type, options, renames }) {
+export async function updateColumn({ domain, table, columnName, name, type, options, optionColors, renames }) {
   try {
-    return await apiPost({ action: "updateColumn", domain, table, columnName, name, type, options, renames })
+    return await apiPost({ action: "updateColumn", domain, table, columnName, name, type, options, optionColors, renames })
   } catch (error) {
     if (error instanceof Error && error.message === "Invalid action: updateColumn") {
       throw new Error(

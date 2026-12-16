@@ -167,6 +167,7 @@ export function DataTable({
                 value=""
                 showBadges
                 options={bulkDropdownCol.options || []}
+                optionColors={bulkDropdownCol.optionColors}
                 onChange={(val) => onBulkUpdate(bulkDropdownCol.name, val)}
                 ariaLabel={`Bulk change ${bulkDropdownCol.name}`}
               />
@@ -399,6 +400,7 @@ function renderCell({ col, colIdx, row, columns, template, today, search, isBusy
         inlineBadge
         value={String(value || col.options?.[0] || "")}
         options={col.options || []}
+        optionColors={col.optionColors}
         showBadges
         disabled={isBusy}
         onChange={onInlineDropdown}

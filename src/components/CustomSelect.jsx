@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Check, ChevronDown, Search } from "lucide-react"
 import { getOptionTone } from "../lib/tones"
+import { getOptionColor } from "../lib/templates"
 
 export function CustomSelect({
   value = "",
@@ -11,6 +12,7 @@ export function CustomSelect({
   searchable = false,
   searchPlaceholder = "Search…",
   showBadges = false,
+  optionColors = {},
   allowCustom = false,
   footerAction = null,
   disabled = false,
@@ -37,16 +39,39 @@ export function CustomSelect({
       ),
     [options],
   )
+  const coloredOptions = useMemo(
+    () => normalized.map((option) => ({
+      ...option,
+      color: getOptionColor({ [String(option.value)]: option.color }, option.value) ||
+        getOptionColor(optionColors, option.value),
+    })),
+    [normalized, optionColors],
+  )
 
   const filtered = useMemo(() => {
-    if (!query.trim()) return normalized
+    if (!query.trim()) return coloredOptions
     const q = query.toLowerCase()
-    return normalized.filter(
+    return coloredOptions.filter(
       (o) => o.label.toLowerCase().includes(q) || String(o.value).toLowerCase().includes(q),
     )
-  }, [normalized, query])
+  }, [coloredOptions, query])
 
-  const selectedOption = normalized.find((o) => String(o.value) === String(value))
+  const selectedOption = coloredOptions.find((o) => String(o.value) === String(value))
+
+  function getColorStyles(color) {
+    if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) return undefined
+    const red = parseInt(color.slice(1, 3), 16) / 255
+    const green = parseInt(color.slice(3, 5), 16) / 255
+    const blue = parseInt(color.slice(5, 7), 16) / 255
+    const luminance = [red, green, blue]
+      .map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0)
+    return {
+      backgroundColor: color,
+      borderColor: color,
+      color: luminance > 0.179 ? "#172033" : "#FFFFFF",
+    }
+  }
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 767.98px)")
@@ -205,8 +230,8 @@ export function CustomSelect({
               onClick={() => commitValue(opt.value)}
             >
               {showBadges ? (
-                <span className={`tone-pill tone-${opt.tone}`}>
-                  <span className="badge-dot" aria-hidden="true" />
+                <span className={`tone-pill tone-${opt.tone}`} style={getColorStyles(opt.color)}>
+                  <span className="badge-dot" aria-hidden="true" style={opt.color ? { backgroundColor: "currentColor" } : undefined} />
                   {opt.label}
                 </span>
               ) : (
@@ -262,13 +287,14 @@ export function CustomSelect({
         <button
           type="button"
           className={`cselect-badge-trigger tone-${selectedOption?.tone || getOptionTone(value)}`}
+          style={getColorStyles(selectedOption?.color)}
           onClick={() => !disabled && setOpen((v) => !v)}
           disabled={disabled}
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-label={ariaLabel}
         >
-          <span className="badge-dot" aria-hidden="true" />
+          <span className="badge-dot" aria-hidden="true" style={selectedOption?.color ? { backgroundColor: "currentColor" } : undefined} />
           <span>{displayLabel}</span>
           <ChevronDown size={13} className={`cselect-chevron ${open ? "open" : ""}`} aria-hidden="true" />
         </button>
@@ -283,8 +309,15 @@ export function CustomSelect({
           aria-label={ariaLabel}
         >
           {showBadges && value ? (
-            <span className={`tone-pill tone-${selectedOption?.tone || getOptionTone(value)}`}>
-              <span className="badge-dot" aria-hidden="true" />
+            <span
+              className={`tone-pill tone-${selectedOption?.tone || getOptionTone(value)}`}
+              style={getColorStyles(selectedOption?.color)}
+            >
+              <span
+                className="badge-dot"
+                aria-hidden="true"
+                style={selectedOption?.color ? { backgroundColor: "currentColor" } : undefined}
+              />
               {displayLabel}
             </span>
           ) : (

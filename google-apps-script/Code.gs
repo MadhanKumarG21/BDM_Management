@@ -71,6 +71,7 @@ function doPost(e) {
           body.name,
           body.type,
           body.options,
+          body.optionColors,
           body.renames,
         );
         break;
@@ -447,6 +448,23 @@ function uniqueSheetName_(ss, domain, table) {
   return candidate;
 }
 
+function sanitizeOptionColors_(options, rawColors) {
+  const colors = {};
+  if (!rawColors || typeof rawColors !== "object" || Array.isArray(rawColors)) return colors;
+  (Array.isArray(options) ? options : []).forEach(option => {
+    const color = rawColors[option];
+    if (typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) {
+      Object.defineProperty(colors, option, {
+        value: color,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+  return colors;
+}
+
 function sanitizeColumns_(columns) {
   if (!Array.isArray(columns)) return [];
   const seen = {};
@@ -461,10 +479,13 @@ function sanitizeColumns_(columns) {
       throw new Error('Duplicate column name "' + name + '"');
     }
     seen[name.toLowerCase()] = true;
+    const type = String((col && col.type) || "text");
+    const options = Array.isArray(col && col.options) ? col.options.map(String).filter(Boolean) : [];
     result.push({
       name: name,
-      type: String((col && col.type) || "text"),
-      options: Array.isArray(col && col.options) ? col.options.map(String).filter(Boolean) : [],
+      type: type,
+      options: options,
+      optionColors: type === "dropdown" ? sanitizeOptionColors_(options, col && col.optionColors) : {},
     });
   });
   return result;
@@ -578,6 +599,9 @@ function addColumn_(domainRaw, tableRaw, columnRaw) {
     options: Array.isArray(columnRaw && columnRaw.options) ? columnRaw.options.map(String).filter(Boolean) : [],
     createdDate: todayDate_(ss),
   };
+  newCol.optionColors = newCol.type === "dropdown"
+    ? sanitizeOptionColors_(newCol.options, columnRaw && columnRaw.optionColors)
+    : {};
 
   const sheet = ss.getSheetByName(target.sheetName);
   if (!sheet) throw new Error("Sheet tab not found");
@@ -623,7 +647,7 @@ function deleteColumn_(domainRaw, tableRaw, columnNameRaw) {
   return { ok: true, columns: updatedCols };
 }
 
-function updateColumn_(domainRaw, tableRaw, columnNameRaw, nameRaw, typeRaw, optionsRaw, renamesRaw) {
+function updateColumn_(domainRaw, tableRaw, columnNameRaw, nameRaw, typeRaw, optionsRaw, optionColorsRaw, renamesRaw) {
   const domain = String(domainRaw || "").trim();
   const table = String(tableRaw || "").trim();
   const columnName = String(columnNameRaw || "").trim();
@@ -662,6 +686,9 @@ function updateColumn_(domainRaw, tableRaw, columnNameRaw, nameRaw, typeRaw, opt
   if (type === "dropdown" && options.length === 0) {
     throw new Error("A dropdown must have at least one option");
   }
+  const optionColors = type === "dropdown"
+    ? sanitizeOptionColors_(options, optionColorsRaw)
+    : {};
 
   const sheet = ss.getSheetByName(target.sheetName);
   if (!sheet) throw new Error("Sheet tab not found");
@@ -686,7 +713,7 @@ function updateColumn_(domainRaw, tableRaw, columnNameRaw, nameRaw, typeRaw, opt
 
   if (name !== columnName) sheet.getRange(1, columnIndex + 1).setValue(name);
   const updatedColumns = target.columns.map(item => item.name === columnName
-    ? Object.assign({}, item, { name: name, type: type, options: options })
+    ? Object.assign({}, item, { name: name, type: type, options: options, optionColors: optionColors })
     : item,
   );
   meta.getRange(target.rowIndex, 5).setValue(JSON.stringify(updatedColumns));
@@ -743,7 +770,9 @@ function updateDropdownOptions_(domainRaw, tableRaw, columnNameRaw, optionsRaw, 
   }
 
   const updatedColumns = target.columns.map(col =>
-    col.name === columnName ? Object.assign({}, col, { options: options }) : col,
+    col.name === columnName
+      ? Object.assign({}, col, { options: options, optionColors: sanitizeOptionColors_(options, col.optionColors) })
+      : col,
   );
   meta.getRange(target.rowIndex, 5).setValue(JSON.stringify(updatedColumns));
   return { ok: true, columns: updatedColumns };

@@ -205,6 +205,7 @@ export function EntryDrawer({
                     <CustomSelect
                       value={val}
                       options={col.options || []}
+                      optionColors={col.optionColors}
                       showBadges
                       searchable={(col.options || []).length > 6}
                       onChange={(v) => setValue(col.name, v)}

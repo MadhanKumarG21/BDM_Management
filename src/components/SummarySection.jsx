@@ -28,7 +28,7 @@ import {
   YAxis,
 } from "recharts"
 import { daysUntil, normalizeDateValue } from "../lib/dates"
-import { calculateBalanceAmount, formatINR, formatNumberIN } from "../lib/templates"
+import { calculateBalanceAmount, formatINR, formatNumberIN, getOptionColor } from "../lib/templates"
 
 function useAnimatedNumber(target, duration = 450) {
   const [display, setDisplay] = useState(target)
@@ -322,7 +322,8 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
     }
 
     if (template === "projects") {
-      const statusColors = {
+      const optionColors = columns.find((col) => col.name === "Status")?.optionColors || {}
+      const fallbackColors = {
         "In Progress": "var(--brand-primary)",
         Completed: "var(--brand-secondary)",
         Paused: "var(--brand-accent)",
@@ -338,11 +339,14 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
       return Array.from(counts.entries()).map(([name, value]) => ({
         name,
         value,
-        fill: statusColors[name] || "var(--brand-primary)",
+        fill: getOptionColor(optionColors, name) ||
+          fallbackColors[name] ||
+          "var(--brand-primary)",
       }))
     }
 
     if (template === "leads") {
+      const stageColors = columns.find((col) => col.name === "Stage")?.optionColors || {}
       const stages = ["New", "Contacted", "Proposal Sent", "Negotiation", "Won", "Lost"]
       const colors = [
         "var(--slate-muted)",
@@ -355,7 +359,7 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
       return stages.map((stage, i) => ({
         name: stage,
         count: rows.filter((r) => r.Stage === stage).length,
-        fill: colors[i],
+        fill: getOptionColor(stageColors, stage) || colors[i],
       }))
     }
 
@@ -371,7 +375,7 @@ export function SummarySection({ template, columns, rows, isFiltered }) {
       return Array.from(counts.entries()).map(([name, value], idx) => ({
         name,
         value,
-        fill: palette[idx % palette.length],
+        fill: getOptionColor(dropCol.optionColors, name) || palette[idx % palette.length],
       }))
     }
     return []

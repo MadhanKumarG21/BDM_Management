@@ -1,6 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { calculateBalanceAmount, hasBalanceCalculation, TEMPLATES } from "./templates.js"
+import {
+  calculateBalanceAmount,
+  getOptionColor,
+  hasBalanceCalculation,
+  normalizeOptionColors,
+  TEMPLATES,
+} from "./templates.js"
 
 test("calculates balances for payment and invoice columns", () => {
   const paymentColumns = TEMPLATES.payments.columns
@@ -16,4 +22,18 @@ test("calculates balances for payment and invoice columns", () => {
 test("does not compute a balance without amount, received, and balance columns", () => {
   assert.equal(hasBalanceCalculation(TEMPLATES.invoices.columns), true)
   assert.equal(calculateBalanceAmount({ Amount: 100 }, [{ name: "Amount" }]), null)
+})
+
+test("keeps valid colors only for current dropdown options", () => {
+  assert.deepEqual(
+    normalizeOptionColors(["Open", "Closed"], {
+      Open: "#12aBcF",
+      Closed: "red",
+      Removed: "#123456",
+    }),
+    { Open: "#12aBcF" },
+  )
+  assert.deepEqual(normalizeOptionColors(["Open"], []), {})
+  assert.equal(getOptionColor(Object.create({ Open: "#123456" }), "Open"), "")
+  assert.equal(getOptionColor({ Open: "#123456" }, "Open"), "#123456")
 })

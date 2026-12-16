@@ -10,6 +10,7 @@ export const COLUMN_TYPES = [
 export const CREATED_DATE_COLUMN_NAME = "Created Date"
 
 export const INVALID_NAME_REGEX = /[:\\/?*[\]]/
+const HEX_COLOR_REGEX = /^#[0-9a-f]{6}$/i
 
 export function validateName(raw, label, existingNames = [], maxLen = 0) {
   const trimmed = String(raw || "").trim()
@@ -21,6 +22,33 @@ export function validateName(raw, label, existingNames = [], maxLen = 0) {
     return `${label} "${trimmed}" already exists.`
   }
   return ""
+}
+
+export function normalizeOptionColors(options, rawColors = {}) {
+  if (!rawColors || typeof rawColors !== "object" || Array.isArray(rawColors)) return {}
+  const allowedOptions = new Set((Array.isArray(options) ? options : []).map((option) => String(option)))
+  return Object.entries(rawColors).reduce((colors, [option, color]) => {
+    if (allowedOptions.has(option) && typeof color === "string" && HEX_COLOR_REGEX.test(color)) {
+      Object.defineProperty(colors, option, {
+        value: color,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      })
+    }
+    return colors
+  }, {})
+}
+
+export function getOptionColor(optionColors, option) {
+  const key = String(option)
+  if (
+    !optionColors ||
+    typeof optionColors !== "object" ||
+    !Object.prototype.hasOwnProperty.call(optionColors, key)
+  ) return ""
+  const color = optionColors[key]
+  return typeof color === "string" && HEX_COLOR_REGEX.test(color) ? color : ""
 }
 
 export const TEMPLATES = {

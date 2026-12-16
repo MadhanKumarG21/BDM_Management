@@ -1,8 +1,27 @@
 import { useState } from "react"
 import { Check, Loader2, Lock, Plus, Trash2, X } from "lucide-react"
-import { COLUMN_TYPES, CREATED_DATE_COLUMN_NAME, validateName } from "../lib/templates"
+import {
+  COLUMN_TYPES,
+  CREATED_DATE_COLUMN_NAME,
+  getOptionColor,
+  validateName,
+} from "../lib/templates"
 import { CustomSelect } from "./CustomSelect"
 import { displayDate } from "../lib/dates"
+import { getOptionTone } from "../lib/tones"
+
+const TONE_COLORS = {
+  indigo: "#4F46E5",
+  "indigo-light": "#C7D2FE",
+  teal: "#14B8A6",
+  amber: "#F59E0B",
+  red: "#EF4444",
+  slate: "#64748B",
+}
+
+function getAutomaticOptionColor(value, index) {
+  return TONE_COLORS[getOptionTone(value, index)] || TONE_COLORS.indigo
+}
 
 export function TableSettingsDrawer({
   tableMeta,
@@ -87,7 +106,11 @@ export function TableSettingsDrawer({
     setEditingColumn(column.name)
     setColumnNameDraft(column.name)
     setColumnTypeDraft(column.type)
-    setOptionDraft((column.options || []).map((value) => ({ original: value, value })))
+    setOptionDraft((column.options || []).map((value) => ({
+      original: value,
+      value,
+      color: getOptionColor(column.optionColors, value),
+    })))
     setError("")
   }
 
@@ -120,6 +143,11 @@ export function TableSettingsDrawer({
     const renames = optionDraft
       .filter((option) => option.original && option.value.trim() && option.original !== option.value.trim())
       .map((option) => ({ from: option.original, to: option.value.trim() }))
+    const optionColors = Object.fromEntries(
+      optionDraft
+        .filter((option) => option.value.trim() && option.color)
+        .map((option) => [option.value.trim(), option.color]),
+    )
 
     setSaving(true)
     setError("")
@@ -129,6 +157,7 @@ export function TableSettingsDrawer({
         name: columnNameDraft.trim(),
         type: columnTypeDraft,
         options,
+        optionColors,
         renames,
       })
       setEditingColumn("")
@@ -274,6 +303,36 @@ export function TableSettingsDrawer({
                                   )}
                                   disabled={saving}
                                 />
+                                <input
+                                  type="color"
+                                  className="dropdown-option-color"
+                                  aria-label={`Color for option ${idx + 1} of ${col.name}`}
+                                  title={option.color || "Automatic color"}
+                                  value={option.color || getAutomaticOptionColor(option.value, idx)}
+                                  onChange={(e) => setOptionDraft((prev) =>
+                                    prev.map((item, itemIdx) =>
+                                      itemIdx === idx ? { ...item, color: e.target.value } : item,
+                                    ),
+                                  )}
+                                  disabled={saving}
+                                />
+                                {!option.color && <small className="dropdown-option-auto">Auto</small>}
+                                {option.color && (
+                                  <button
+                                    type="button"
+                                    className="glass-btn compact-btn"
+                                    aria-label={`Use automatic color for option ${option.value || idx + 1}`}
+                                    title="Use automatic color"
+                                    disabled={saving}
+                                    onClick={() => setOptionDraft((prev) =>
+                                      prev.map((item, itemIdx) =>
+                                        itemIdx === idx ? { ...item, color: "" } : item,
+                                      ),
+                                    )}
+                                  >
+                                    Auto
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="icon-mini danger"
@@ -294,7 +353,7 @@ export function TableSettingsDrawer({
                               type="button"
                               className="glass-btn compact-btn"
                               disabled={saving}
-                              onClick={() => setOptionDraft((prev) => [...prev, { original: "", value: "" }])}
+                              onClick={() => setOptionDraft((prev) => [...prev, { original: "", value: "", color: "" }])}
                             >
                               <Plus size={14} aria-hidden="true" /> Add option
                             </button>
