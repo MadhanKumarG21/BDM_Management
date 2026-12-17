@@ -46,25 +46,40 @@ export function saveLockConfig(config) {
   return normalized
 }
 
-export function isSessionUnlocked() {
+export function getSessionUnlockToken() {
   try {
-    if (typeof window === "undefined" || !window.sessionStorage) return false
-    return window.sessionStorage.getItem(LOCK_SESSION_STORAGE_KEY) === "unlocked"
+    if (typeof window === "undefined" || !window.sessionStorage) return ""
+    return window.sessionStorage.getItem(LOCK_SESSION_STORAGE_KEY) || ""
   } catch {
-    return false
+    return ""
   }
 }
 
-export function setSessionUnlocked(unlocked) {
+export function setSessionUnlockToken(token) {
   try {
     if (typeof window === "undefined" || !window.sessionStorage) return
-    if (unlocked) {
-      window.sessionStorage.setItem(LOCK_SESSION_STORAGE_KEY, "unlocked")
+    const normalized = typeof token === "string" ? token.trim() : ""
+    if (normalized) {
+      window.sessionStorage.setItem(LOCK_SESSION_STORAGE_KEY, normalized)
     } else {
       window.sessionStorage.removeItem(LOCK_SESSION_STORAGE_KEY)
     }
   } catch {
     // Ignore storage errors
+  }
+}
+
+export function isSessionUnlocked() {
+  return Boolean(getSessionUnlockToken())
+}
+
+export function setSessionUnlocked(unlocked) {
+  if (unlocked) {
+    if (!getSessionUnlockToken()) {
+      setSessionUnlockToken("unlocked")
+    }
+  } else {
+    setSessionUnlockToken("")
   }
 }
 

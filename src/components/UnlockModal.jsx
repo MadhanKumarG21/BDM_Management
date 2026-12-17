@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Eye, EyeOff, Loader2, LockKeyhole, X } from "lucide-react"
-import { verifyCredentials } from "../lib/moduleLock"
+import { unlockModuleSession } from "../lib/sheetsApi"
 
 /**
  * Modal prompting for standard email and password to unlock protected modules for this session.
@@ -18,15 +18,15 @@ export function UnlockModal({ targetLabel = "Protected Module", onClose, onUnloc
     setChecking(true)
     setError("")
     try {
-      const ok = await verifyCredentials(email, password)
-      if (!ok) {
+      const result = await unlockModuleSession(email, password)
+      if (!result?.token) {
         setError("Invalid email or password.")
         setChecking(false)
         return
       }
-      onUnlocked()
-    } catch {
-      setError("Could not verify credentials.")
+      onUnlocked(result.token)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not verify credentials.")
       setChecking(false)
     }
   }

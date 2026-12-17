@@ -7,6 +7,16 @@ import {
 } from "./templates"
 import { todayDateString } from "./dates"
 import { buildReminders } from "./reminders"
+import {
+  getSessionUnlockToken,
+  hasAnyLocks,
+  isDomainLocked,
+  isTableLocked,
+  loadLockConfig,
+  normalizeLockConfig,
+  saveLockConfig as saveLocalLockConfig,
+  verifyCredentials,
+} from "./moduleLock"
 
 const API_URL = (import.meta.env.VITE_SHEETS_API_URL || "").trim()
 const API_KEY = (import.meta.env.VITE_SHEETS_KEY || "").trim()
@@ -172,10 +182,29 @@ function createInitialMockStore() {
     ],
   }
 
-  return { meta, rowsBySheet, activity: [] }
+  return { meta, rowsBySheet, activity: [], locks: loadLockConfig(), unlockTokens: new Set() }
 }
 
 let mockStore = createInitialMockStore()
+
+function isMockTokenValid(token) {
+  const normalized = String(token || "").trim()
+  return Boolean(normalized && (mockStore.unlockTokens.has(normalized) || normalized === "unlocked"))
+}
+
+function isMockSheetLocked(sheetName) {
+  const target = mockStore.meta.find((entry) => entry.sheetName === sheetName)
+  if (target) {
+    return isTableLocked(mockStore.locks, target.domain, target.table)
+  }
+  return mockStore.locks.domains.some((domain) => String(sheetName || "").startsWith(`${domain} - `))
+}
+
+function requireMockUnlocked(locked, token) {
+  if (locked && !isMockTokenValid(token)) {
+    throw new Error("Locked: sign in to access this module")
+  }
+}
 
 function mockDelay() {
   return new Promise((resolve) => setTimeout(resolve, 120))
@@ -183,23 +212,36 @@ function mockDelay() {
 
 async function mockGet(action, params = {}) {
   await mockDelay()
+  const token = params.token || getSessionUnlockToken()
   if (action === "meta") {
     return mockStore.meta.map((item) => ({
       ...item,
       columns: item.columns.map((c) => ({ ...c, options: [...(c.options || [])] })),
     }))
   }
+  if (action === "locks") {
+    return normalizeLockConfig(mockStore.locks)
+  }
   if (action === "rows") {
     const sheet = params.sheet
+    requireMockUnlocked(isMockSheetLocked(sheet), token)
     const rows = mockStore.rowsBySheet[sheet]
     if (!rows) return []
     return rows.map((r) => ({ ...r }))
   }
   if (action === "activity") {
-    return mockStore.activity.slice(0, 100).map((entry) => ({ ...entry }))
+    const unlocked = isMockTokenValid(token)
+    return mockStore.activity
+      .filter((entry) => unlocked || !isTableLocked(mockStore.locks, entry.domain, entry.table))
+      .slice(0, 100)
+      .map((entry) => ({ ...entry }))
   }
   if (action === "reminders") {
-    return buildReminders(mockStore.meta, mockStore.rowsBySheet, today)
+    const unlocked = isMockTokenValid(token)
+    const visibleMeta = unlocked
+      ? mockStore.meta
+      : mockStore.meta.filter((entry) => !isTableLocked(mockStore.locks, entry.domain, entry.table))
+    return buildReminders(visibleMeta, mockStore.rowsBySheet, today)
   }
   throw new Error(`Unknown mock action: ${action}`)
 }
@@ -207,7 +249,7 @@ async function mockGet(action, params = {}) {
 async function mockPost(payload) {
   await mockDelay()
   const result = await mockPostAction(payload)
-  if (payload.action === "ensureCreationDates") return result
+  if (payload.action === "ensureCreationDates" || payload.action === "unlock") return result
   const target = mockStore.meta.find((entry) => entry.sheetName && entry.sheetName === payload.sheet)
   const actionLabels = {
     createDomain: "Created domain",
@@ -237,6 +279,22 @@ async function mockPost(payload) {
 
 async function mockPostAction(payload) {
   const { action } = payload
+  const token = payload.token || getSessionUnlockToken()
+
+  if (action === "unlock") {
+    const ok = await verifyCredentials(payload.email, payload.password)
+    if (!ok) throw new Error("Invalid email or password.")
+    const issued = `mock-${newId()}`
+    mockStore.unlockTokens.add(issued)
+    return { ok: true, token: issued }
+  }
+
+  if (action === "saveLocks") {
+    requireMockUnlocked(hasAnyLocks(mockStore.locks), token)
+    const normalized = saveLocalLockConfig(payload.config)
+    mockStore.locks = normalized
+    return { ok: true, config: normalized }
+  }
 
   if (action === "ensureCreationDates") {
     const migrationDate = todayDateString()
@@ -285,6 +343,7 @@ async function mockPostAction(payload) {
 
   if (action === "deleteDomain") {
     const domain = String(payload.domain || "").trim()
+    requireMockUnlocked(isDomainLocked(mockStore.locks, domain), token)
     const toDelete = mockStore.meta.filter((m) => m.domain === domain)
     toDelete.forEach((m) => {
       if (m.sheetName) delete mockStore.rowsBySheet[m.sheetName]
@@ -471,6 +530,7 @@ async function mockPostAction(payload) {
 
   if (action === "add") {
     const { sheet, data } = payload
+    requireMockUnlocked(isMockSheetLocked(sheet), token)
     const id = data?.ID || newId()
     const target = mockStore.meta.find((entry) => entry.sheetName === sheet)
     const createdDateColumn = target?.columns.find((col) => col.system === "createdDate")
@@ -486,6 +546,7 @@ async function mockPostAction(payload) {
 
   if (action === "update") {
     const { sheet, id, data } = payload
+    requireMockUnlocked(isMockSheetLocked(sheet), token)
     const rows = mockStore.rowsBySheet[sheet] || []
     const target = mockStore.meta.find((entry) => entry.sheetName === sheet)
     const createdDateColumn = target?.columns.find((col) => col.system === "createdDate")
@@ -504,6 +565,7 @@ async function mockPostAction(payload) {
 
   if (action === "delete") {
     const { sheet, id } = payload
+    requireMockUnlocked(isMockSheetLocked(sheet), token)
     const rows = mockStore.rowsBySheet[sheet] || []
     mockStore.rowsBySheet[sheet] = rows.filter((r) => String(r.ID) !== String(id))
     return { ok: true }
@@ -532,6 +594,8 @@ async function apiGet(action, params = {}) {
   const url = new URL(API_URL)
   if (API_KEY) url.searchParams.set("key", API_KEY)
   url.searchParams.set("action", action)
+  const token = getSessionUnlockToken()
+  if (token) url.searchParams.set("token", token)
   Object.entries(params).forEach(([k, v]) => {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v))
   })
@@ -556,10 +620,11 @@ async function apiGetFeature(action, feature) {
 async function apiPost(payload) {
   if (isMockMode) return mockPost(payload)
 
+  const token = getSessionUnlockToken()
   const response = await fetch(API_URL, {
     method: "POST",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ key: API_KEY, ...payload }),
+    body: JSON.stringify({ key: API_KEY, ...(token ? { token } : {}), ...payload }),
   })
   const result = await parseResponse(response, "Could not save spreadsheet data")
   if (result?.activityWarning && typeof window !== "undefined") {
@@ -576,6 +641,38 @@ export async function getMeta() {
   if (Array.isArray(data)) return data
   if (Array.isArray(data?.meta)) return data.meta
   throw new Error("Invalid metadata response from Google Sheets")
+}
+
+export async function getLocks() {
+  const data = await apiGetFeature("locks", "Module locks")
+  return normalizeLockConfig(data?.config || data)
+}
+
+export async function saveLocks(config) {
+  try {
+    const result = await apiPost({ action: "saveLocks", config: normalizeLockConfig(config) })
+    return normalizeLockConfig(result?.config || config)
+  } catch (error) {
+    if (error instanceof Error && error.message === "Invalid action: saveLocks") {
+      throw new Error(
+        "Module locks require the latest Apps Script deployment. Deploy the updated google-apps-script/Code.gs as a new version.",
+      )
+    }
+    throw error
+  }
+}
+
+export async function unlockModuleSession(email, password) {
+  try {
+    return await apiPost({ action: "unlock", email, password })
+  } catch (error) {
+    if (error instanceof Error && error.message === "Invalid action: unlock") {
+      throw new Error(
+        "Module unlock requires the latest Apps Script deployment. Deploy the updated google-apps-script/Code.gs as a new version.",
+      )
+    }
+    throw error
+  }
 }
 
 export async function ensureCreationDates() {

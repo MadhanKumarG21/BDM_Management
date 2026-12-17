@@ -45,10 +45,12 @@ import {
   deleteTable,
   ensureCreationDates,
   getActivityLog,
+  getLocks,
   getMeta,
   getReminders,
   getRows,
   isMockMode,
+  saveLocks,
   updateRow,
   updateColumn,
 } from "./lib/sheetsApi"
@@ -81,10 +83,10 @@ import {
   isDomainLocked,
   isSessionUnlocked,
   isTableLocked,
-  loadLockConfig,
   makeTableLockKey,
-  saveLockConfig,
+  normalizeLockConfig,
   setSessionUnlocked,
+  setSessionUnlockToken,
 } from "./lib/moduleLock"
 
 const SAVED_VIEWS_STORAGE_KEY = "bdm-tracker.saved-views.v1"
@@ -150,7 +152,7 @@ export default function App() {
   const [activityLoading, setActivityLoading] = useState(false)
   const [activityError, setActivityError] = useState("")
   const [activityEntries, setActivityEntries] = useState([])
-  const [lockConfig, setLockConfig] = useState(() => loadLockConfig())
+  const [lockConfig, setLockConfig] = useState(() => ({ domains: [], tables: [] }))
   const [sessionUnlocked, setSessionUnlockedState] = useState(() => isSessionUnlocked())
   const [unlockModalState, setUnlockModalState] = useState(null)
   const [showLockManager, setShowLockManager] = useState(false)
@@ -300,7 +302,17 @@ export default function App() {
           await ensureCreationDates()
           creationDatesReady.current = true
         }
-        const list = await getMeta()
+        const [list, remoteLocks] = await Promise.all([
+          getMeta(),
+          getLocks().catch((lockErr) => {
+            notify(
+              lockErr instanceof Error ? lockErr.message : "Failed to load lock settings",
+              "error",
+            )
+            return { domains: [], tables: [] }
+          }),
+        ])
+        setLockConfig(normalizeLockConfig(remoteLocks))
         setMeta(list)
         const domainNames = [...new Set(list.map((m) => m.domain).filter(Boolean))]
         const nextDomain =
@@ -341,7 +353,12 @@ export default function App() {
         const fetched = await getRows(sheetName)
         setRowsBySheet((prev) => ({ ...prev, [sheetName]: fetched }))
       } catch (err) {
-        notify(err instanceof Error ? err.message : "Failed to load rows", "error")
+        const message = err instanceof Error ? err.message : "Failed to load rows"
+        if (message.startsWith("Locked:")) {
+          setSessionUnlockToken("")
+          setSessionUnlockedState(false)
+        }
+        notify(message, "error")
       } finally {
         setLoadingRows(false)
       }
@@ -377,25 +394,29 @@ export default function App() {
   }, [notify])
 
   const handleSaveLocks = useCallback(
-    (nextConfig, lockNow) => {
-      const saved = saveLockConfig(nextConfig)
-      setLockConfig(saved)
-      setShowLockManager(false)
-      if (lockNow) {
-        setSessionUnlocked(false)
-        setSessionUnlockedState(false)
-        setShowSettings(false)
-        setEntryDrawer(null)
-        notify("Lock settings saved and session locked")
-      } else {
-        notify("Lock settings updated")
+    async (nextConfig, lockNow) => {
+      try {
+        const saved = await saveLocks(nextConfig)
+        setLockConfig(saved)
+        setShowLockManager(false)
+        if (lockNow) {
+          setSessionUnlocked(false)
+          setSessionUnlockedState(false)
+          setShowSettings(false)
+          setEntryDrawer(null)
+          notify("Lock settings saved and session locked")
+        } else {
+          notify("Lock settings updated")
+        }
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Could not save lock settings", "error")
       }
     },
     [notify],
   )
 
   const handleToggleTableLock = useCallback(
-    (domainName, tableName) => {
+    async (domainName, tableName) => {
       if (anyLocksConfigured && !sessionUnlocked) {
         openUnlockPrompt(tableName, () => setShowLockManager(true))
         return
@@ -406,14 +427,18 @@ export default function App() {
       }
       const key = makeTableLockKey(domainName, tableName)
       const exists = lockConfig.tables.includes(key)
-      const next = saveLockConfig({
-        ...lockConfig,
-        tables: exists
-          ? lockConfig.tables.filter((item) => item !== key)
-          : [...lockConfig.tables, key],
-      })
-      setLockConfig(next)
-      notify(exists ? `Unlocked ${tableName}` : `Locked ${tableName}`)
+      try {
+        const next = await saveLocks({
+          ...lockConfig,
+          tables: exists
+            ? lockConfig.tables.filter((item) => item !== key)
+            : [...lockConfig.tables, key],
+        })
+        setLockConfig(next)
+        notify(exists ? `Unlocked ${tableName}` : `Locked ${tableName}`)
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Could not update table lock", "error")
+      }
     },
     [anyLocksConfigured, lockConfig, notify, openUnlockPrompt, sessionUnlocked],
   )
@@ -1728,9 +1753,9 @@ export default function App() {
         <UnlockModal
           targetLabel={unlockModalState.targetLabel}
           onClose={() => setUnlockModalState(null)}
-          onUnlocked={() => {
+          onUnlocked={(token) => {
             const callback = unlockModalState.onSuccess
-            setSessionUnlocked(true)
+            setSessionUnlockToken(token)
             setSessionUnlockedState(true)
             setUnlockModalState(null)
             notify("Unlocked protected modules for this session")

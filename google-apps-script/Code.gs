@@ -5,8 +5,12 @@
 
 const META_SHEET_NAME = "_BDM_META";
 const ACTIVITY_SHEET_NAME = "_BDM_ACTIVITY";
+const LOCKS_SHEET_NAME = "_BDM_LOCKS";
 const CREATED_DATE_COLUMN_NAME = "Created Date";
 const INVALID_NAME_REGEX = /[:\\/?*\[\]]/;
+const STANDARD_EMAIL_HASH = "5a4e2d786035c2b24b28ecd04dc213414e7a909ac09a1c0cac06a9dc8970d41e";
+const STANDARD_PASSWORD_HASH = "69560bc8e10a48c9bb12e2f72008e2504ba3909e7533cd3de88517c640ba6c67";
+const UNLOCK_TOKEN_TTL_SECONDS = 21600;
 
 function doGet(e) {
   try {
@@ -18,20 +22,32 @@ function doGet(e) {
       return json(getMeta_());
     }
 
+    if (action === "locks") {
+      return json(getLockConfig_());
+    }
+
     if (action === "rows") {
       const sheetName = String(params.sheet || "");
-      if (!sheetName || sheetName === META_SHEET_NAME) {
+      if (
+        !sheetName ||
+        sheetName === META_SHEET_NAME ||
+        sheetName === ACTIVITY_SHEET_NAME ||
+        sheetName === LOCKS_SHEET_NAME
+      ) {
         return json({ error: "Invalid sheet parameter" });
       }
+      const ss = getSpreadsheet_();
+      const lockConfig = getLockConfig_(ss);
+      requireUnlockedIfLocked_(isSheetLocked_(ss, lockConfig, sheetName), params.token);
       return json({ rows: getSheetRows_(sheetName) });
     }
 
     if (action === "activity") {
-      return json({ entries: getActivityLog_() });
+      return json({ entries: getActivityLog_(params.token) });
     }
 
     if (action === "reminders") {
-      return json({ reminders: getReminders_() });
+      return json({ reminders: getReminders_(params.token) });
     }
 
     return json({ error: "Unknown action: " + action });
@@ -46,24 +62,42 @@ function doPost(e) {
     checkApiKey_(body.key);
     const action = String(body.action || "");
 
+    if (action === "unlock") {
+      return json(issueUnlockToken_(body.email, body.password));
+    }
+
+    const ss = getSpreadsheet_();
+    const lockConfig = getLockConfig_(ss);
+
     let result;
     switch (action) {
+      case "saveLocks": {
+        const hasExistingLocks = lockConfig.domains.length > 0 || lockConfig.tables.length > 0;
+        requireUnlockedIfLocked_(hasExistingLocks, body.token);
+        result = saveLockConfig_(body.config);
+        break;
+      }
       case "createDomain":
         result = createDomain_(body.domain);
         break;
       case "deleteDomain":
+        requireUnlockedIfLocked_(isTargetLocked_(lockConfig, body.domain, ""), body.token);
         result = deleteDomain_(body.domain);
         break;
       case "createTable":
+        requireUnlockedIfLocked_(isTargetLocked_(lockConfig, body.domain, body.table), body.token);
         result = createTable_(body.domain, body.table, body.template, body.columns);
         break;
       case "deleteTable":
+        requireUnlockedIfLocked_(isTargetLocked_(lockConfig, body.domain, body.table), body.token);
         result = deleteTable_(body.domain, body.table);
         break;
       case "addColumn":
+        requireUnlockedIfLocked_(isTargetLocked_(lockConfig, body.domain, body.table), body.token);
         result = addColumn_(body.domain, body.table, body.column);
         break;
       case "updateColumn":
+        requireUnlockedIfLocked_(isTargetLocked_(lockConfig, body.domain, body.table), body.token);
         result = updateColumn_(
           body.domain,
           body.table,
@@ -76,9 +110,11 @@ function doPost(e) {
         );
         break;
       case "deleteColumn":
+        requireUnlockedIfLocked_(isTargetLocked_(lockConfig, body.domain, body.table), body.token);
         result = deleteColumn_(body.domain, body.table, body.columnName);
         break;
       case "updateDropdownOptions":
+        requireUnlockedIfLocked_(isTargetLocked_(lockConfig, body.domain, body.table), body.token);
         result = updateDropdownOptions_(
           body.domain,
           body.table,
@@ -91,12 +127,15 @@ function doPost(e) {
         result = ensureCreationDates_();
         break;
       case "add":
+        requireUnlockedIfLocked_(isSheetLocked_(ss, lockConfig, body.sheet), body.token);
         result = addRow_(body.sheet, body.data);
         break;
       case "update":
+        requireUnlockedIfLocked_(isSheetLocked_(ss, lockConfig, body.sheet), body.token);
         result = updateRow_(body.sheet, body.id, body.data);
         break;
       case "delete":
+        requireUnlockedIfLocked_(isSheetLocked_(ss, lockConfig, body.sheet), body.token);
         result = deleteRow_(body.sheet, body.id);
         break;
       default:
@@ -203,6 +242,123 @@ function getMeta_() {
   }));
 }
 
+function sha256Hex_(value) {
+  const bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    String(value || ""),
+    Utilities.Charset.UTF_8,
+  );
+  return bytes
+    .map(b => {
+      const unsigned = b < 0 ? b + 256 : b;
+      return (unsigned < 16 ? "0" : "") + unsigned.toString(16);
+    })
+    .join("");
+}
+
+function issueUnlockToken_(email, password) {
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  const rawPassword = String(password || "");
+  if (
+    !normalizedEmail ||
+    !rawPassword ||
+    sha256Hex_(normalizedEmail) !== STANDARD_EMAIL_HASH ||
+    sha256Hex_(rawPassword) !== STANDARD_PASSWORD_HASH
+  ) {
+    throw new Error("Invalid email or password.");
+  }
+  const token = Utilities.getUuid() + "-" + Utilities.getUuid().replace(/-/g, "");
+  CacheService.getScriptCache().put("bdm_unlock_" + token, "1", UNLOCK_TOKEN_TTL_SECONDS);
+  return { ok: true, token: token };
+}
+
+function isUnlockTokenValid_(token) {
+  const normalized = String(token || "").trim();
+  if (!normalized) return false;
+  return CacheService.getScriptCache().get("bdm_unlock_" + normalized) === "1";
+}
+
+function normalizeLockConfig_(raw) {
+  const domainSet = {};
+  const domains = [];
+  if (raw && Array.isArray(raw.domains)) {
+    raw.domains.forEach(item => {
+      const value = typeof item === "string" ? item.trim() : "";
+      if (value && !domainSet[value]) {
+        domainSet[value] = true;
+        domains.push(value);
+      }
+    });
+  }
+  const tableSet = {};
+  const tables = [];
+  if (raw && Array.isArray(raw.tables)) {
+    raw.tables.forEach(item => {
+      const value = typeof item === "string" ? item.trim() : "";
+      if (value && value.indexOf("::") >= 0 && !tableSet[value]) {
+        tableSet[value] = true;
+        tables.push(value);
+      }
+    });
+  }
+  return { domains: domains, tables: tables };
+}
+
+function getLockConfig_(existingSpreadsheet) {
+  const ss = existingSpreadsheet || getSpreadsheet_();
+  const sheet = ss.getSheetByName(LOCKS_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) {
+    return { domains: [], tables: [] };
+  }
+  try {
+    const rawJson = String(sheet.getRange(2, 1).getValue() || "");
+    if (!rawJson) return { domains: [], tables: [] };
+    return normalizeLockConfig_(JSON.parse(rawJson));
+  } catch (_) {
+    return { domains: [], tables: [] };
+  }
+}
+
+function saveLockConfig_(rawConfig) {
+  const ss = getSpreadsheet_();
+  let sheet = ss.getSheetByName(LOCKS_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(LOCKS_SHEET_NAME);
+    sheet.appendRow(["config"]);
+    try {
+      sheet.hideSheet();
+    } catch (_) {}
+  }
+  const normalized = normalizeLockConfig_(rawConfig);
+  sheet.getRange(2, 1).setValue(JSON.stringify(normalized));
+  return { ok: true, config: normalized };
+}
+
+function isTargetLocked_(config, domain, table) {
+  const d = String(domain || "").trim();
+  const t = String(table || "").trim();
+  if (!d) return false;
+  if (config.domains.indexOf(d) >= 0) return true;
+  if (!t) return false;
+  return config.tables.indexOf(d + "::" + t) >= 0;
+}
+
+function isSheetLocked_(ss, config, sheetName) {
+  const targetSheet = String(sheetName || "").trim();
+  if (!targetSheet) return false;
+  const record = readMetaRecords_(ss).find(item => item.sheetName === targetSheet);
+  if (record) {
+    return isTargetLocked_(config, record.domain, record.table);
+  }
+  return config.domains.some(domain => targetSheet.indexOf(domain + " - ") === 0);
+}
+
+function requireUnlockedIfLocked_(locked, token) {
+  if (locked && !isUnlockTokenValid_(token)) {
+    throw new Error("Locked: sign in to access this module");
+  }
+}
+
 function getOrCreateActivitySheet_(ss) {
   let sheet = ss.getSheetByName(ACTIVITY_SHEET_NAME);
   if (!sheet) {
@@ -251,33 +407,45 @@ function recordActivity_(action, body, result) {
   ]);
 }
 
-function getActivityLog_() {
+function getActivityLog_(token) {
   const ss = getSpreadsheet_();
   const sheet = ss.getSheetByName(ACTIVITY_SHEET_NAME);
   if (!sheet || sheet.getLastRow() < 2) return [];
+  const lockConfig = getLockConfig_(ss);
+  const unlocked = isUnlockTokenValid_(token);
   const timeZone = ss.getSpreadsheetTimeZone();
   const values = sheet.getDataRange().getValues().slice(1).slice(-100).reverse();
-  return values.map((row, index) => ({
-    id: String(sheet.getLastRow() - index),
-    timestamp: row[0] instanceof Date
-      ? Utilities.formatDate(row[0], timeZone, "yyyy-MM-dd'T'HH:mm:ss")
-      : String(row[0] || ""),
-    actor: String(row[1] || "Single user"),
-    action: String(row[2] || ""),
-    domain: String(row[3] || ""),
-    table: String(row[4] || ""),
-    recordId: String(row[5] || ""),
-    details: String(row[6] || ""),
-  }));
+  const entries = [];
+  values.forEach((row, index) => {
+    const domain = String(row[3] || "");
+    const table = String(row[4] || "");
+    if (!unlocked && isTargetLocked_(lockConfig, domain, table)) return;
+    entries.push({
+      id: String(sheet.getLastRow() - index),
+      timestamp: row[0] instanceof Date
+        ? Utilities.formatDate(row[0], timeZone, "yyyy-MM-dd'T'HH:mm:ss")
+        : String(row[0] || ""),
+      actor: String(row[1] || "Single user"),
+      action: String(row[2] || ""),
+      domain: domain,
+      table: table,
+      recordId: String(row[5] || ""),
+      details: String(row[6] || ""),
+    });
+  });
+  return entries;
 }
 
-function getReminders_() {
+function getReminders_(token) {
   const ss = getSpreadsheet_();
+  const lockConfig = getLockConfig_(ss);
+  const unlocked = isUnlockTokenValid_(token);
   const timeZone = ss.getSpreadsheetTimeZone();
   const today = Utilities.formatDate(new Date(), timeZone, "yyyy-MM-dd");
   const reminders = [];
   readMetaRecords_(ss).forEach(record => {
     if (!record.sheetName || !["leads", "payments", "finance"].includes(record.template)) return;
+    if (!unlocked && isTargetLocked_(lockConfig, record.domain, record.table)) return;
     getSheetRows_(record.sheetName).forEach(row => {
       let dueDate = "";
       let subject = "";
