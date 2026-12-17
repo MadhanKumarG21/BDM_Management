@@ -14,6 +14,8 @@ import {
   LifeBuoy,
   ListTodo,
   LayoutGrid,
+  Lock,
+  LockOpen,
   Megaphone,
   Menu,
   Moon,
@@ -22,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   Sun,
   Table2,
   Trash2,
@@ -71,6 +74,18 @@ import { TableSettingsDrawer } from "./components/TableSettingsDrawer"
 import { ConfirmModal } from "./components/ConfirmModal"
 import { ActivityDrawer } from "./components/ActivityDrawer"
 import { ReminderCenter } from "./components/ReminderCenter"
+import { UnlockModal } from "./components/UnlockModal"
+import { LockManagerModal } from "./components/LockManagerModal"
+import {
+  hasAnyLocks,
+  isDomainLocked,
+  isSessionUnlocked,
+  isTableLocked,
+  loadLockConfig,
+  makeTableLockKey,
+  saveLockConfig,
+  setSessionUnlocked,
+} from "./lib/moduleLock"
 
 const SAVED_VIEWS_STORAGE_KEY = "bdm-tracker.saved-views.v1"
 
@@ -135,6 +150,10 @@ export default function App() {
   const [activityLoading, setActivityLoading] = useState(false)
   const [activityError, setActivityError] = useState("")
   const [activityEntries, setActivityEntries] = useState([])
+  const [lockConfig, setLockConfig] = useState(() => loadLockConfig())
+  const [sessionUnlocked, setSessionUnlockedState] = useState(() => isSessionUnlocked())
+  const [unlockModalState, setUnlockModalState] = useState(null)
+  const [showLockManager, setShowLockManager] = useState(false)
 
   const today = todayDateString()
 
@@ -152,7 +171,9 @@ export default function App() {
       Boolean(entryDrawer) ||
       Boolean(confirmState) ||
       remindersOpen ||
-      activityOpen
+      activityOpen ||
+      Boolean(unlockModalState) ||
+      showLockManager
     if (!overlayOpen) return
 
     window.dispatchEvent(new Event("bdm:close-selects"))
@@ -171,6 +192,8 @@ export default function App() {
     confirmState,
     remindersOpen,
     activityOpen,
+    unlockModalState,
+    showLockManager,
   ])
 
   const notify = useCallback((message, type = "success") => {
@@ -262,6 +285,12 @@ export default function App() {
   )
   const savedViewKey = activeTableMeta ? `${activeTableMeta.domain}::${activeTableMeta.table}` : ""
   const savedFilters = savedViewKey ? savedFiltersByTable[savedViewKey] || [] : []
+  const anyLocksConfigured = useMemo(() => hasAnyLocks(lockConfig), [lockConfig])
+  const isActiveDomainLocked = !sessionUnlocked && isDomainLocked(lockConfig, selectedDomain)
+  const isActiveTableLocked =
+    !sessionUnlocked &&
+    (isActiveDomainLocked || isTableLocked(lockConfig, selectedDomain, selectedTable))
+  const isCurrentViewLocked = isActiveDomainLocked || isActiveTableLocked
 
   const loadMeta = useCallback(
     async (preferredDomain, preferredTable) => {
@@ -321,10 +350,73 @@ export default function App() {
   )
 
   useEffect(() => {
-    if (activeTableMeta?.sheetName) {
+    if (activeTableMeta?.sheetName && !isCurrentViewLocked) {
       void fetchTableRows(activeTableMeta.sheetName)
     }
-  }, [activeTableMeta?.sheetName, fetchTableRows])
+  }, [activeTableMeta?.sheetName, fetchTableRows, isCurrentViewLocked])
+
+  const openUnlockPrompt = useCallback((targetLabel, onSuccess) => {
+    setUnlockModalState({ targetLabel, onSuccess })
+  }, [])
+
+  const handleOpenLockManager = useCallback(() => {
+    if (anyLocksConfigured && !sessionUnlocked) {
+      openUnlockPrompt("Lock Settings", () => setShowLockManager(true))
+      return
+    }
+    setShowLockManager(true)
+  }, [anyLocksConfigured, openUnlockPrompt, sessionUnlocked])
+
+  const handleLockSession = useCallback(() => {
+    setSessionUnlocked(false)
+    setSessionUnlockedState(false)
+    setShowSettings(false)
+    setEntryDrawer(null)
+    setShowLockManager(false)
+    notify("Locked protected modules")
+  }, [notify])
+
+  const handleSaveLocks = useCallback(
+    (nextConfig, lockNow) => {
+      const saved = saveLockConfig(nextConfig)
+      setLockConfig(saved)
+      setShowLockManager(false)
+      if (lockNow) {
+        setSessionUnlocked(false)
+        setSessionUnlockedState(false)
+        setShowSettings(false)
+        setEntryDrawer(null)
+        notify("Lock settings saved and session locked")
+      } else {
+        notify("Lock settings updated")
+      }
+    },
+    [notify],
+  )
+
+  const handleToggleTableLock = useCallback(
+    (domainName, tableName) => {
+      if (anyLocksConfigured && !sessionUnlocked) {
+        openUnlockPrompt(tableName, () => setShowLockManager(true))
+        return
+      }
+      if (isDomainLocked(lockConfig, domainName)) {
+        setShowLockManager(true)
+        return
+      }
+      const key = makeTableLockKey(domainName, tableName)
+      const exists = lockConfig.tables.includes(key)
+      const next = saveLockConfig({
+        ...lockConfig,
+        tables: exists
+          ? lockConfig.tables.filter((item) => item !== key)
+          : [...lockConfig.tables, key],
+      })
+      setLockConfig(next)
+      notify(exists ? `Unlocked ${tableName}` : `Locked ${tableName}`)
+    },
+    [anyLocksConfigured, lockConfig, notify, openUnlockPrompt, sessionUnlocked],
+  )
 
   async function showReminders() {
     setRemindersOpen(true)
@@ -826,7 +918,10 @@ export default function App() {
 
         <CustomSelect
           value={selectedDomain}
-          options={domains.map((d) => ({ value: d.name, label: d.name }))}
+          options={domains.map((d) => ({
+            value: d.name,
+            label: isDomainLocked(lockConfig, d.name) ? `${d.name} (Locked)` : d.name,
+          }))}
           placeholder="Select domain…"
           searchable
           searchPlaceholder="Find domain…"
@@ -852,6 +947,7 @@ export default function App() {
               const Icon = TEMPLATE_ICONS[tbl.template] || Table2
               const tblAccent = getTableAccent(tbl.template, idx)
               const isSelected = tbl.table === selectedTable
+              const tblLocked = isTableLocked(lockConfig, tbl.domain, tbl.table)
               const menuOpen = openMenu?.type === "table" && openMenu?.id === `${tbl.domain}:${tbl.table}`
               return (
                 <div className={`pill-tab-wrap ${isSelected ? "selected" : ""}`} key={tbl.table}>
@@ -864,6 +960,13 @@ export default function App() {
                       <Icon size={15} />
                     </span>
                     <span className="pill-tab-label">{tbl.table}</span>
+                    {tblLocked && (
+                      <Lock
+                        size={12}
+                        className={`pill-lock-icon ${sessionUnlocked ? "unlocked" : ""}`}
+                        aria-label={sessionUnlocked ? "Unlocked for session" : "Locked"}
+                      />
+                    )}
                   </button>
                   <button
                     type="button"
@@ -878,6 +981,24 @@ export default function App() {
                   </button>
                   {menuOpen && (
                     <div className="kebab-menu" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenu(null)
+                          handleToggleTableLock(tbl.domain, tbl.table)
+                        }}
+                      >
+                        {tblLocked ? (
+                          <>
+                            <LockOpen size={14} aria-hidden="true" />{" "}
+                            {isDomainLocked(lockConfig, tbl.domain) ? "Manage Lock" : "Unlock Table"}
+                          </>
+                        ) : (
+                          <>
+                            <Lock size={14} aria-hidden="true" /> Lock Table
+                          </>
+                        )}
+                      </button>
                       <button
                         type="button"
                         className="danger"
@@ -1040,7 +1161,7 @@ export default function App() {
               )}
             </div>
 
-            {activeTableMeta && (
+            {activeTableMeta && !isCurrentViewLocked && (
               <div className="header-search-wrap">
                 <Search size={16} aria-hidden="true" />
                 <input
@@ -1061,7 +1182,7 @@ export default function App() {
             )}
 
             <div className="header-actions">
-              {activeTableMeta && (
+              {activeTableMeta && !isCurrentViewLocked && (
                 <>
                   <button
                     type="button"
@@ -1115,6 +1236,38 @@ export default function App() {
                     <Plus size={16} aria-hidden="true" /> Add
                   </button>
                 </>
+              )}
+
+              <button
+                type="button"
+                className="glass-btn icon-only"
+                onClick={handleOpenLockManager}
+                aria-label="Manage locked modules"
+                title="Manage locked modules"
+              >
+                <ShieldCheck size={16} aria-hidden="true" />
+              </button>
+
+              {anyLocksConfigured && (
+                <button
+                  type="button"
+                  className={`glass-btn lock-status-btn ${sessionUnlocked ? "unlocked" : "locked"}`}
+                  onClick={() =>
+                    sessionUnlocked
+                      ? handleLockSession()
+                      : openUnlockPrompt(
+                          activeTableMeta ? activeTableMeta.table : selectedDomain || "Protected Modules",
+                        )
+                  }
+                  title={
+                    sessionUnlocked
+                      ? "Lock protected modules now"
+                      : "Unlock protected modules for this session"
+                  }
+                >
+                  {sessionUnlocked ? <LockOpen size={15} /> : <Lock size={15} />}
+                  <span>{sessionUnlocked ? "Lock" : "Unlock"}</span>
+                </button>
               )}
 
               <button
@@ -1183,6 +1336,33 @@ export default function App() {
                 </p>
                 <button type="button" className="grad-btn hero-cta" onClick={() => setShowCreateDomain(true)}>
                   <Plus size={18} aria-hidden="true" /> Create First Domain
+                </button>
+              </section>
+            ) : isCurrentViewLocked ? (
+              <section className="glass-empty-card lock-gate-card">
+                <div className="lock-gate-icon" aria-hidden="true">
+                  <Lock size={28} />
+                </div>
+                <h2>
+                  {isActiveDomainLocked
+                    ? `${selectedDomain} is locked`
+                    : `${activeTableMeta?.table || selectedTable} is locked`}
+                </h2>
+                <p>
+                  This module is protected. Sign in with your standard email and password to unlock it for this browser session.
+                </p>
+                <button
+                  type="button"
+                  className="grad-btn hero-cta"
+                  onClick={() =>
+                    openUnlockPrompt(
+                      isActiveDomainLocked
+                        ? selectedDomain
+                        : activeTableMeta?.table || selectedTable,
+                    )
+                  }
+                >
+                  <LockOpen size={18} aria-hidden="true" /> Unlock with Email &amp; Password
                 </button>
               </section>
             ) : !activeTableMeta ? (
@@ -1541,6 +1721,31 @@ export default function App() {
           confirmText={confirmState.confirmText}
           onClose={() => setConfirmState(null)}
           onConfirm={confirmState.onConfirm}
+        />
+      )}
+
+      {unlockModalState && (
+        <UnlockModal
+          targetLabel={unlockModalState.targetLabel}
+          onClose={() => setUnlockModalState(null)}
+          onUnlocked={() => {
+            const callback = unlockModalState.onSuccess
+            setSessionUnlocked(true)
+            setSessionUnlockedState(true)
+            setUnlockModalState(null)
+            notify("Unlocked protected modules for this session")
+            if (callback) callback()
+          }}
+        />
+      )}
+
+      {showLockManager && (
+        <LockManagerModal
+          domains={domains}
+          meta={meta}
+          lockConfig={lockConfig}
+          onClose={() => setShowLockManager(false)}
+          onSave={handleSaveLocks}
         />
       )}
 
