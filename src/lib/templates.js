@@ -296,6 +296,21 @@ export const TEMPLATES = {
       { name: "Notes", type: "text", options: [] },
     ],
   },
+  quotation: {
+    id: "quotation",
+    label: "Quotation",
+    description: "Quotation name, created date & category",
+    accent: "indigo",
+    columns: [
+      { name: "Quotation Name", type: "text", options: [] },
+      { name: "Quotation Created Date", type: "date", options: [] },
+      {
+        name: "Category - Domain",
+        type: "dropdown",
+        options: ["Web-Android-iOS", "Marketing", "Website", "Web", "Android", "iOS"],
+      },
+    ],
+  },
 }
 
 export function isComputedColumn(template, columnName) {

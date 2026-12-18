@@ -40,6 +40,7 @@ const TEMPLATE_LIST = [
   { id: "contentCalendar", icon: CalendarDays },
   { id: "supportTickets", icon: LifeBuoy },
   { id: "contracts", icon: Table2 },
+  { id: "quotation", icon: FileText },
 ]
 
 function cloneColumns(cols) {
