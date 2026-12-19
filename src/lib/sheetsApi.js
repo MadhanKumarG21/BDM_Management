@@ -261,6 +261,7 @@ async function mockPost(payload) {
     deleteColumn: "Deleted column",
     updateDropdownOptions: "Updated dropdown options",
     add: "Added row",
+    bulkAdd: `Imported ${Array.isArray(payload.rows) ? payload.rows.length : 0} rows`,
     update: "Updated row",
     delete: "Deleted row",
   }
@@ -544,6 +545,30 @@ async function mockPostAction(payload) {
     return { ok: true, id, createdDate: createdDateColumn ? row[createdDateColumn.name] : "" }
   }
 
+  if (action === "bulkAdd") {
+    const { sheet, rows } = payload
+    requireMockUnlocked(isMockSheetLocked(sheet), token)
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { ok: true, ids: [], createdDate: "" }
+    }
+    const target = mockStore.meta.find((entry) => entry.sheetName === sheet)
+    const createdDateColumn = target?.columns.find((col) => col.system === "createdDate")
+    const createdDate = createdDateColumn ? todayDateString() : ""
+    const ids = []
+    const newRows = rows.map((data) => {
+      const id = data?.ID || newId()
+      ids.push(id)
+      return {
+        ...data,
+        ...(createdDateColumn ? { [createdDateColumn.name]: createdDate } : {}),
+        ID: id,
+      }
+    })
+    if (!mockStore.rowsBySheet[sheet]) mockStore.rowsBySheet[sheet] = []
+    mockStore.rowsBySheet[sheet] = [...newRows.reverse(), ...mockStore.rowsBySheet[sheet]]
+    return { ok: true, ids, createdDate }
+  }
+
   if (action === "update") {
     const { sheet, id, data } = payload
     requireMockUnlocked(isMockSheetLocked(sheet), token)
@@ -751,5 +776,22 @@ export async function updateDropdownOptions({ domain, table, columnName, options
 }
 
 export const addRow = (sheet, data) => apiPost({ action: "add", sheet, data })
+export async function bulkAddRows(sheet, rows) {
+  try {
+    return await apiPost({ action: "bulkAdd", sheet, rows })
+  } catch (error) {
+    if (error instanceof Error && error.message === "Invalid action: bulkAdd") {
+      const ids = []
+      let createdDate = ""
+      for (const data of rows) {
+        const res = await addRow(sheet, data)
+        ids.push(res?.id || "")
+        if (!createdDate && res?.createdDate) createdDate = res.createdDate
+      }
+      return { ok: true, ids, createdDate }
+    }
+    throw error
+  }
+}
 export const updateRow = (sheet, id, data) => apiPost({ action: "update", sheet, id, data })
 export const deleteRow = (sheet, id) => apiPost({ action: "delete", sheet, id })

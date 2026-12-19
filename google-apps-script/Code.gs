@@ -130,6 +130,10 @@ function doPost(e) {
         requireUnlockedIfLocked_(isSheetLocked_(ss, lockConfig, body.sheet), body.token);
         result = addRow_(body.sheet, body.data);
         break;
+      case "bulkAdd":
+        requireUnlockedIfLocked_(isSheetLocked_(ss, lockConfig, body.sheet), body.token);
+        result = bulkAddRows_(body.sheet, body.rows);
+        break;
       case "update":
         requireUnlockedIfLocked_(isSheetLocked_(ss, lockConfig, body.sheet), body.token);
         result = updateRow_(body.sheet, body.id, body.data);
@@ -385,6 +389,7 @@ function recordActivity_(action, body, result) {
     deleteColumn: "Deleted column",
     updateDropdownOptions: "Updated dropdown options",
     add: "Added row",
+    bulkAdd: "Imported rows",
     update: "Updated row",
     delete: "Deleted row",
   };
@@ -394,6 +399,10 @@ function recordActivity_(action, body, result) {
   if (action === "updateColumn") details = "Updated column " + String(body.columnName || "");
   if (action === "updateDropdownOptions") {
     details = "Updated dropdown options for " + String(body.columnName || "");
+  }
+  if (action === "bulkAdd") {
+    const count = Array.isArray(body.rows) ? body.rows.length : 0;
+    details = "Imported " + count + (count === 1 ? " row" : " rows");
   }
 
   sheet.appendRow([
@@ -1061,6 +1070,37 @@ function addRow_(sheetName, data) {
     ok: true,
     id: item.ID,
     createdDate: headers.indexOf(CREATED_DATE_COLUMN_NAME) >= 0 ? item[CREATED_DATE_COLUMN_NAME] : "",
+  };
+}
+
+function bulkAddRows_(sheetName, rows) {
+  const ss = getSpreadsheet_();
+  const sheet = ss.getSheetByName(String(sheetName || ""));
+  if (!sheet) throw new Error('Sheet "' + sheetName + '" not found');
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { ok: true, ids: [], createdDate: "" };
+  }
+
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0].map(h => String(h).trim());
+  const hasCreatedDate = headers.indexOf(CREATED_DATE_COLUMN_NAME) >= 0;
+  const createdDate = hasCreatedDate ? todayDate_(ss) : "";
+  const ids = [];
+  const matrix = rows.map((data) => {
+    const item = Object.assign({}, data || {});
+    item.ID = item.ID || Utilities.getUuid();
+    ids.push(item.ID);
+    if (hasCreatedDate) {
+      item[CREATED_DATE_COLUMN_NAME] = createdDate;
+    }
+    return headers.map(h => (item[h] == null ? "" : item[h]));
+  });
+
+  const startRow = sheet.getLastRow() + 1;
+  sheet.getRange(startRow, 1, matrix.length, headers.length).setValues(matrix);
+  return {
+    ok: true,
+    ids: ids,
+    createdDate: createdDate,
   };
 }
 

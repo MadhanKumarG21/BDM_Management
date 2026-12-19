@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Check,
   CircleDollarSign,
+  ClipboardPaste,
   Copy,
   Download,
   FileText,
@@ -37,6 +38,7 @@ import {
 import {
   addColumn,
   addRow,
+  bulkAddRows,
   createDomain,
   createTable,
   deleteColumn,
@@ -69,6 +71,7 @@ import { DataTable } from "./components/DataTable"
 import { EmptyIllustration } from "./components/EmptyIllustration"
 import { EntryDrawer } from "./components/EntryDrawer"
 import { FilterBar } from "./components/FilterBar"
+import { ImportDataModal } from "./components/ImportDataModal"
 import { SummarySection } from "./components/SummarySection"
 import { CreateDomainModal } from "./components/CreateDomainModal"
 import { CreateTableModal } from "./components/CreateTableModal"
@@ -140,6 +143,7 @@ export default function App() {
   const [createTableTemplate, setCreateTableTemplate] = useState(null)
   const [showSettings, setShowSettings] = useState(false)
   const [entryDrawer, setEntryDrawer] = useState(null)
+  const [importModal, setImportModal] = useState(null)
   const [confirmState, setConfirmState] = useState(null)
   const [toast, setToast] = useState(null)
   const [busyRowId, setBusyRowId] = useState(null)
@@ -171,6 +175,7 @@ export default function App() {
       Boolean(createTableTemplate) ||
       showSettings ||
       Boolean(entryDrawer) ||
+      Boolean(importModal) ||
       Boolean(confirmState) ||
       remindersOpen ||
       activityOpen ||
@@ -191,6 +196,7 @@ export default function App() {
     createTableTemplate,
     showSettings,
     entryDrawer,
+    importModal,
     confirmState,
     remindersOpen,
     activityOpen,
@@ -293,6 +299,67 @@ export default function App() {
     !sessionUnlocked &&
     (isActiveDomainLocked || isTableLocked(lockConfig, selectedDomain, selectedTable))
   const isCurrentViewLocked = isActiveDomainLocked || isActiveTableLocked
+
+  useEffect(() => {
+    function handleTablePaste(event) {
+      if (!activeTableMeta || isCurrentViewLocked) return
+      if (
+        mobileNavOpen ||
+        mobileMoreOpen ||
+        showCreateDomain ||
+        createTableTemplate ||
+        showSettings ||
+        entryDrawer ||
+        importModal ||
+        confirmState ||
+        remindersOpen ||
+        activityOpen ||
+        unlockModalState ||
+        showLockManager
+      ) {
+        return
+      }
+      const el = document.activeElement
+      if (
+        el &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.tagName === "SELECT" ||
+          el.isContentEditable)
+      ) {
+        return
+      }
+      const text = event.clipboardData?.getData("text/plain") || ""
+      const trimmed = text.trim()
+      if (!trimmed) return
+      const looksStructured =
+        trimmed.includes("\t") ||
+        trimmed.includes("\n") ||
+        trimmed.startsWith("[") ||
+        trimmed.startsWith("{")
+      if (!looksStructured) return
+      event.preventDefault()
+      setImportModal({ initialText: text })
+    }
+
+    window.addEventListener("paste", handleTablePaste)
+    return () => window.removeEventListener("paste", handleTablePaste)
+  }, [
+    activeTableMeta,
+    isCurrentViewLocked,
+    mobileNavOpen,
+    mobileMoreOpen,
+    showCreateDomain,
+    createTableTemplate,
+    showSettings,
+    entryDrawer,
+    importModal,
+    confirmState,
+    remindersOpen,
+    activityOpen,
+    unlockModalState,
+    showLockManager,
+  ])
 
   const loadMeta = useCallback(
     async (preferredDomain, preferredTable) => {
@@ -710,6 +777,39 @@ export default function App() {
       notify("Row added")
     }
     setEntryDrawer(null)
+  }
+
+  async function handleImportRows(rows) {
+    if (!activeTableMeta || !Array.isArray(rows) || rows.length === 0) return
+    const sheetName = activeTableMeta.sheetName
+    const res = await bulkAddRows(sheetName, rows)
+    const createdDateColumn = activeTableMeta.columns.find((column) => column.system === "createdDate")
+    const ids = Array.isArray(res?.ids) ? res.ids : []
+    const createdDate = res?.createdDate || today
+    const newRows = rows.map((data, idx) => ({
+      ...data,
+      ...(createdDateColumn ? { [createdDateColumn.name]: createdDate } : {}),
+      ID: ids[idx] || `row-${Date.now()}-${idx}`,
+    }))
+    setRowsBySheet((prev) => ({
+      ...prev,
+      [sheetName]: [...newRows.reverse(), ...(prev[sheetName] || [])],
+    }))
+    notify(`Imported ${newRows.length} ${newRows.length === 1 ? "row" : "rows"}`)
+  }
+
+  async function handleUpdateImportedColumn(updates) {
+    if (!activeTableMeta || !Array.isArray(updates) || updates.length === 0) return
+    const sheetName = activeTableMeta.sheetName
+    await Promise.all(updates.map(({ id, data }) => updateRow(sheetName, id, data)))
+    const updateMap = new Map(updates.map(({ id, data }) => [String(id), data]))
+    setRowsBySheet((prev) => ({
+      ...prev,
+      [sheetName]: (prev[sheetName] || []).map((r) =>
+        updateMap.has(String(r.ID)) ? { ...r, ...updateMap.get(String(r.ID)), ID: r.ID } : r,
+      ),
+    }))
+    notify(`Updated ${updates.length} ${updates.length === 1 ? "row" : "rows"}`)
   }
 
   function requestDeleteRow(row) {
@@ -1255,6 +1355,15 @@ export default function App() {
 
                   <button
                     type="button"
+                    className="glass-btn"
+                    onClick={() => setImportModal({ initialText: "" })}
+                    title="Import or paste rows, columns, or JSON"
+                  >
+                    <ClipboardPaste size={15} aria-hidden="true" /> Import
+                  </button>
+
+                  <button
+                    type="button"
                     className="grad-btn desktop-add-btn"
                     onClick={() => setEntryDrawer({ mode: "add" })}
                   >
@@ -1503,13 +1612,22 @@ export default function App() {
                         Clear all filters
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        className="grad-btn"
-                        onClick={() => setEntryDrawer({ mode: "add" })}
-                      >
-                        <Plus size={16} /> Add Row
-                      </button>
+                      <div style={{ display: "flex", gap: "10px", justifyContent: "center", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="glass-btn"
+                          onClick={() => setImportModal({ initialText: "" })}
+                        >
+                          <ClipboardPaste size={16} /> Paste / Import
+                        </button>
+                        <button
+                          type="button"
+                          className="grad-btn"
+                          onClick={() => setEntryDrawer({ mode: "add" })}
+                        >
+                          <Plus size={16} /> Add Row
+                        </button>
+                      </div>
                     )}
                   </section>
                 ) : (
@@ -1621,6 +1739,18 @@ export default function App() {
                   </button>
                 )
               })}
+              {activeTableMeta && !isCurrentViewLocked && (
+                <button
+                  type="button"
+                  className="mobile-more-action"
+                  onClick={() => {
+                    setMobileMoreOpen(false)
+                    setImportModal({ initialText: "" })
+                  }}
+                >
+                  <ClipboardPaste size={18} aria-hidden="true" /> Import data
+                </button>
+              )}
               <button
                 type="button"
                 className="mobile-more-action"
@@ -1716,6 +1846,21 @@ export default function App() {
           initial={entryDrawer.mode === "edit" ? entryDrawer.row : {}}
           onClose={() => setEntryDrawer(null)}
           onSave={handleSaveRow}
+        />
+      )}
+
+      {importModal && activeTableMeta && (
+        <ImportDataModal
+          tableName={activeTableMeta.table}
+          template={template}
+          accent={accent}
+          columns={columns}
+          existingRows={sortedRows}
+          selectedIds={selectedIds}
+          initialText={importModal.initialText || ""}
+          onClose={() => setImportModal(null)}
+          onImportRows={handleImportRows}
+          onUpdateColumnRows={handleUpdateImportedColumn}
         />
       )}
 

@@ -1674,6 +1674,116 @@ canvas {
   max-width: 660px;
 }
 
+.modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px;
+}
+
+.modal-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--glass-strong);
+}
+
+.icon-close {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--slate-text) 8%, transparent);
+  color: var(--slate-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.icon-close.light {
+  background: color-mix(in srgb, var(--white) 20%, transparent);
+  color: var(--white);
+}
+
+.select-input,
+.text-input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--glass-strong);
+  color: var(--ink);
+}
+.select-input {
+  min-height: 40px;
+  padding: 8px 10px;
+}
+.text-input {
+  padding: 10px 12px;
+  outline: none;
+}
+.text-input:focus,
+.select-input:focus {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-primary) 16%, transparent);
+}
+
+.import-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.import-mode-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.import-mode-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.import-mode-btn,
+.import-upload-btn {
+  height: 36px;
+  padding: 7px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.import-upload-btn {
+  margin-left: auto;
+}
+.import-format-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.import-format-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.import-format-field .select-input {
+  width: auto;
+  min-width: 150px;
+  min-height: 36px;
+  padding: 5px 10px;
+}
+.import-format-badge {
+  margin-left: auto;
+}
+
 .glass-drawer.right {
   width: 100%;
   max-width: 440px;
@@ -1713,7 +1823,8 @@ canvas {
 }
 .table-created-date { display: block; margin-top: 3px; font-size: 11px; opacity: 0.85; }
 .drawer-grad-header h2,
-.modal-grad-header h2 {
+.modal-grad-header h2,
+.modal-grad-header h3 {
   font-size: 20px;
   font-weight: 800;
 }
@@ -2666,6 +2777,59 @@ canvas {
     flex: 0 0 auto;
     padding-top: calc(env(safe-area-inset-top) + 12px);
   }
+  .modal-body {
+    min-height: 0;
+    padding: 14px 12px calc(12px + env(safe-area-inset-bottom));
+  }
+  .modal-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: 0;
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+  }
+  .modal-footer button {
+    min-height: 44px;
+  }
+  .modal-footer .glass-btn {
+    flex: 0 0 34%;
+  }
+  .modal-footer .grad-btn {
+    flex: 1 1 auto;
+  }
+  .import-mode-switcher,
+  .import-mode-options {
+    width: 100%;
+  }
+  .import-mode-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .import-mode-btn {
+    width: 100%;
+    min-height: 44px;
+    height: auto;
+  }
+  .import-upload-btn {
+    width: 100%;
+    min-height: 44px;
+    height: auto;
+    margin-left: 0;
+  }
+  .import-format-row {
+    align-items: stretch;
+  }
+  .import-format-field {
+    width: 100%;
+  }
+  .import-format-field .select-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+  }
+  .import-format-badge {
+    margin-left: 0;
+  }
   .modal-form-body {
     min-height: 0;
     padding: 14px 12px calc(12px + env(safe-area-inset-bottom));
@@ -2840,6 +3004,7 @@ canvas {
   .mini-sparkline { display: none; }
   .quick-template-row { grid-template-columns: minmax(0, 1fr); }
   .mobile-more-list { grid-template-columns: minmax(0, 1fr); }
+  .import-mode-options { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 767.98px) and (orientation: landscape) {
