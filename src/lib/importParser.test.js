@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {
   buildImportRows,
+  buildSampleImportData,
   getEditableTableColumns,
   parseDelimitedText,
   parseImportInput,
@@ -68,6 +69,35 @@ test("suggests mappings and builds normalized rows with computed balance", () =>
 test("parses single-column newline paste", () => {
   const values = parseSingleColumnValues("\nAri\nMira\nDev\n\n")
   assert.deepEqual(values, ["Ari", "Mira", "Dev"])
+})
+
+test("parses wrapped JSON, trailing commas, and array-of-arrays", () => {
+  const wrapped = '{"leads": [{"Lead Name": "Ari", "Phone": "123",}, {"Lead Name": "Mira",}]}'
+  const res1 = parseImportInput(wrapped)
+  assert.equal(res1.format, "json")
+  assert.equal(res1.error, "")
+  assert.deepEqual(res1.headers, ["Lead Name", "Phone"])
+  assert.equal(res1.rows.length, 2)
+
+  const matrix = '[["Lead Name", "Phone"], ["Dev", "999"]]'
+  const res2 = parseImportInput(matrix)
+  assert.equal(res2.format, "json")
+  assert.equal(res2.error, "")
+  assert.deepEqual(res2.headers, ["Lead Name", "Phone"])
+  assert.deepEqual(res2.rows, [["Dev", "999"]])
+})
+
+test("generates sample JSON matching table columns", () => {
+  const sample = buildSampleImportData([
+    { name: "Lead Name", type: "text" },
+    { name: "Stage", type: "dropdown", options: ["New", "Won"] },
+    { name: "Created Date", type: "date", system: "createdDate" },
+  ])
+  const parsed = parseImportInput(sample)
+  assert.equal(parsed.format, "json")
+  assert.equal(parsed.error, "")
+  assert.deepEqual(parsed.headers, ["Lead Name", "Stage"])
+  assert.equal(parsed.rows.length, 2)
 })
 
 test("imports currency, date, dropdown, and skipped values from dummy CSV data", () => {

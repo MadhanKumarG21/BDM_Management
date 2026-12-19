@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import {
   buildImportRows,
+  buildSampleImportData,
   coerceCellValue,
   getEditableTableColumns,
   parseImportInput,
@@ -243,15 +244,28 @@ export function ImportDataModal({
             </div>
 
             {mode === "rows" && (
-              <label className="glass-btn import-upload-btn">
-                <Upload size={14} /> Upload CSV / JSON
-                <input
-                  type="file"
-                  accept=".csv,.tsv,.txt,.json"
-                  onChange={handleFileChange}
-                  style={{ display: "none" }}
-                />
-              </label>
+              <div className="import-mode-options">
+                <button
+                  type="button"
+                  className="glass-btn import-upload-btn"
+                  onClick={() => {
+                    setFormat("json")
+                    setRawText(buildSampleImportData(columns, "json"))
+                    setError("")
+                  }}
+                >
+                  <FileJson size={14} /> Sample JSON
+                </button>
+                <label className="glass-btn import-upload-btn">
+                  <Upload size={14} /> Upload CSV / JSON
+                  <input
+                    type="file"
+                    accept=".csv,.tsv,.txt,.json"
+                    onChange={handleFileChange}
+                    style={{ display: "none" }}
+                  />
+                </label>
+              </div>
             )}
           </div>
 
@@ -341,6 +355,12 @@ export function ImportDataModal({
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {!parsed.error && parsed.headers.length > 0 && mappedCount === 0 && (
+                <div className="form-error">
+                  No columns are mapped yet. Select matching table columns in Column Mapping above.
                 </div>
               )}
 

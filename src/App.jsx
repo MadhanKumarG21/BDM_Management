@@ -782,18 +782,26 @@ export default function App() {
   async function handleImportRows(rows) {
     if (!activeTableMeta || !Array.isArray(rows) || rows.length === 0) return
     const sheetName = activeTableMeta.sheetName
-    const res = await bulkAddRows(sheetName, rows)
+    const rowsWithIds = rows.map((data, idx) => ({
+      ...data,
+      ID:
+        data?.ID ||
+        (typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `row-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`),
+    }))
+    const res = await bulkAddRows(sheetName, rowsWithIds)
     const createdDateColumn = activeTableMeta.columns.find((column) => column.system === "createdDate")
     const ids = Array.isArray(res?.ids) ? res.ids : []
     const createdDate = res?.createdDate || today
-    const newRows = rows.map((data, idx) => ({
+    const newRows = rowsWithIds.map((data, idx) => ({
       ...data,
       ...(createdDateColumn ? { [createdDateColumn.name]: createdDate } : {}),
-      ID: ids[idx] || `row-${Date.now()}-${idx}`,
+      ID: ids[idx] || data.ID,
     }))
     setRowsBySheet((prev) => ({
       ...prev,
-      [sheetName]: [...newRows.reverse(), ...(prev[sheetName] || [])],
+      [sheetName]: [...newRows].reverse().concat(prev[sheetName] || []),
     }))
     notify(`Imported ${newRows.length} ${newRows.length === 1 ? "row" : "rows"}`)
   }

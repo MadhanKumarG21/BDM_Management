@@ -75,12 +75,7 @@ export function parseImportInput(rawText, { format = "auto", hasHeader = true } 
   let resolvedFormat = format
   if (resolvedFormat === "auto") {
     if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-      try {
-        JSON.parse(trimmed)
-        resolvedFormat = "json"
-      } catch {
-        resolvedFormat = trimmed.includes("\t") ? "tsv" : "csv"
-      }
+      resolvedFormat = "json"
     } else if (trimmed.includes("\t")) {
       resolvedFormat = "tsv"
     } else if (trimmed.includes(",")) {
@@ -92,18 +87,58 @@ export function parseImportInput(rawText, { format = "auto", hasHeader = true } 
 
   if (resolvedFormat === "json") {
     try {
-      const parsed = JSON.parse(trimmed)
+      let parsed
+      try {
+        parsed = JSON.parse(trimmed)
+      } catch {
+        // Retry after stripping trailing commas before } or ]
+        const relaxed = trimmed.replace(/,\s*([}\]])/g, "$1")
+        parsed = JSON.parse(relaxed)
+      }
+
       let list = null
       if (Array.isArray(parsed)) {
         list = parsed
       } else if (parsed && typeof parsed === "object") {
         if (Array.isArray(parsed.rows)) list = parsed.rows
         else if (Array.isArray(parsed.data)) list = parsed.data
-        else list = [parsed]
+        else {
+          const nestedArray = Object.values(parsed).find(
+            (val) => Array.isArray(val) && val.length > 0 && val[0] && typeof val[0] === "object",
+          )
+          list = nestedArray || [parsed]
+        }
       }
 
       if (!list || list.length === 0) {
         return { format: "json", headers: [], rows: [], error: "JSON array is empty." }
+      }
+
+      // Support array of arrays: [["Name", "Phone"], ["Ari", "98765"]]
+      if (Array.isArray(list[0])) {
+        const matrix = list
+          .filter((r) => Array.isArray(r))
+          .map((r) => r.map((cell) => (cell === null || cell === undefined ? "" : String(cell))))
+        const maxCols = matrix.reduce((max, r) => Math.max(max, r.length), 0)
+        const padded = matrix.map((r) => {
+          const copy = [...r]
+          while (copy.length < maxCols) copy.push("")
+          return copy
+        })
+        if (hasHeader && padded.length > 1) {
+          return {
+            format: "json",
+            headers: padded[0].map((h, idx) => h || `Column ${idx + 1}`),
+            rows: padded.slice(1),
+            error: "",
+          }
+        }
+        return {
+          format: "json",
+          headers: Array.from({ length: maxCols }, (_, idx) => `Column ${idx + 1}`),
+          rows: padded,
+          error: "",
+        }
       }
 
       const objectRows = list.filter((item) => item && typeof item === "object" && !Array.isArray(item))
@@ -112,7 +147,7 @@ export function parseImportInput(rawText, { format = "auto", hasHeader = true } 
           format: "json",
           headers: [],
           rows: [],
-          error: "JSON must be an object or an array of objects.",
+          error: "JSON must be an object, an array of objects, or an array of row arrays.",
         }
       }
 
@@ -308,4 +343,49 @@ export function parseSingleColumnValues(rawText) {
   }
 
   return lines.map((line) => line.trim())
+}
+
+export function buildSampleImportData(tableColumns = [], kind = "json") {
+  const editable = getEditableTableColumns(tableColumns)
+  const sampleValue = (col, rowIdx) => {
+    if (col.type === "dropdown") {
+      const opts = Array.isArray(col.options) ? col.options : []
+      return opts[rowIdx % opts.length] || `Option ${rowIdx + 1}`
+    }
+    if (col.type === "number" || col.type === "currency") {
+      if (col.name.toLowerCase().includes("received")) return rowIdx === 0 ? 50000 : 120000
+      return rowIdx === 0 ? 150000 : 120000
+    }
+    if (col.type === "date") {
+      return rowIdx === 0 ? "2026-12-20" : "2026-12-28"
+    }
+    if (col.type === "phone") {
+      return rowIdx === 0 ? "+91 98765 43210" : "+91 98123 45678"
+    }
+    return rowIdx === 0 ? `Sample ${col.name} 1` : `Sample ${col.name} 2`
+  }
+
+  const rows = [0, 1].map((rowIdx) => {
+    const obj = {}
+    editable.forEach((col) => {
+      obj[col.name] = sampleValue(col, rowIdx)
+    })
+    return obj
+  })
+
+  if (kind === "json") {
+    return JSON.stringify(rows, null, 2)
+  }
+
+  const sep = kind === "csv" ? "," : "\t"
+  const escapeCell = (val) => {
+    const s = String(val ?? "")
+    if (kind === "csv" && (s.includes(",") || s.includes('"') || s.includes("\n"))) {
+      return `"${s.replace(/"/g, '""')}"`
+    }
+    return s
+  }
+  const headerLine = editable.map((c) => escapeCell(c.name)).join(sep)
+  const dataLines = rows.map((r) => editable.map((c) => escapeCell(r[c.name])).join(sep))
+  return [headerLine, ...dataLines].join("\n")
 }

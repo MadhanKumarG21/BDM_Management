@@ -1064,7 +1064,7 @@ function addRow_(sheetName, data) {
     item[CREATED_DATE_COLUMN_NAME] = todayDate_(ss);
   }
 
-  const rowValues = headers.map(h => (item[h] == null ? "" : item[h]));
+  const rowValues = headers.map(h => (h.toLowerCase() === "id" ? item.ID : (item[h] == null ? "" : item[h])));
   sheet.appendRow(rowValues);
   return {
     ok: true,
@@ -1092,7 +1092,7 @@ function bulkAddRows_(sheetName, rows) {
     if (hasCreatedDate) {
       item[CREATED_DATE_COLUMN_NAME] = createdDate;
     }
-    return headers.map(h => (item[h] == null ? "" : item[h]));
+    return headers.map(h => (h.toLowerCase() === "id" ? item.ID : (item[h] == null ? "" : item[h])));
   });
 
   const startRow = sheet.getLastRow() + 1;
